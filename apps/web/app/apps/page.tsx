@@ -198,6 +198,24 @@ const APPS: App[] = [
       + "the label. And a column of two panels splits its height evenly unless the first is given a "
       + "fixed size: the search box took half the screen until it was told it needs four rows.",
   },
+  {
+    shot: "sk33p",
+    name: "sk33p",
+    tagline: "A spreadsheet that never leaves the terminal",
+    repo: "https://github.com/profullstack/sk33p",
+    install: "curl -fsSL https://raw.githubusercontent.com/profullstack/sk33p/main/install.sh | sh",
+    body:
+      "Open an .xlsx, change a number and watch the dependants recalculate. The grid is Rust on "
+      + "hqtui's native port; the calculation is SkeeptoEngine, a C++20 core with 344 Excel-compatible "
+      + "functions (XLOOKUP, LET, FILTER, SORT, PMT, XIRR) that reads and writes .xlsx, behind a small "
+      + "C ABI. The same binary is a CLI (sk33p eval, get, set, cat, convert) and an MCP server, so an "
+      + "agent can read and edit the workbook you have open.",
+    found:
+      "It is the first app on this page that is not TypeScript, so the capture pipeline could not run "
+      + "it. sk33p snapshot --json prints the Rust port's own frame cell by cell and the TypeScript "
+      + "renderer repaints it untouched: the two ports agree on every colour, which is what the "
+      + "conformance fixtures are for.",
+  },
 ];
 
 export default async function Apps() {
@@ -213,7 +231,7 @@ export default async function Apps() {
           </Badge>
           <h1 className="text-4xl font-bold tracking-tight">Apps built with HQTUI</h1>
           <p className="mt-4 text-lg text-white/60">
-            Ten programs people actually run. They exist partly to keep the library honest: a
+            Twelve programs people actually run. They exist partly to keep the library honest: a
             real application finds the gaps a widget gallery does not, and several of these have
             already changed HQTUI — styled spans, collapsed borders and the braille metrics in
             these very screenshots all came from building one of them.
