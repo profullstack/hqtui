@@ -52,7 +52,7 @@ jobs:
       - name: Verify matched workload and capture timings
         shell: bash
         run: bun apps/benchmark/src/compare-native-core.ts 2000 3 | tee native-core-benchmark.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: native-core-benchmark
           path: native-core-benchmark.json
