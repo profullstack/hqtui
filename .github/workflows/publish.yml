@@ -85,7 +85,7 @@ jobs:
       # exact artifacts behind to resume from.
       - name: Keep the packed artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           # A branch name can contain a slash, which an artifact name cannot.
           name: release-${{ github.ref_type == 'tag' && github.ref_name || github.run_id }}
