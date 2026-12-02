@@ -35,6 +35,13 @@ _MODES = ("emoji", "text")
 _TONES = ("1f3fb", "1f3fc", "1f3fd", "1f3fe", "1f3ff")
 _TONE_NAMES = ("light", "medium-light", "medium", "medium-dark", "dark")
 _SLUG = re.compile(r"[^a-z0-9]+")
+_NOT_WORD = re.compile(r"[\W_]+")
+_SYMBOL = re.compile(r"[^\w\s]")
+
+
+def _words(text: str) -> list[str]:
+    """Words for search: runs of letters and digits in any script, lower case."""
+    return [w for w in _NOT_WORD.split(text.lower()) if w]
 _EMOJIFY = re.compile(r":([a-z0-9_+-]+):", re.IGNORECASE)
 
 
@@ -170,33 +177,42 @@ def emojify(text: str, mode: EmojiMode | None = None) -> str:
 
 
 def emoji_search(query: str, limit: int = 20) -> list[EmojiInfo]:
-    """Emoji matching every word of the query, best first."""
+    """Emoji with a word starting with every word of the query, best first.
+
+    The exact emoji, then names with the query as a whole word, then a keyword
+    or search tag equal to it, then names starting with it, then the rest.
+    """
     by_key, _, _ = _load()
     q = query.strip().strip(":").lower()
     if not q:
         return []
-    words = [w for w in re.split(r"[\s_]+", q) if w]
     exact = emoji_info(q)
+    # "+1", "🔥" or "flag: japan" name one emoji; their bare words ("1") would only add noise.
+    words = [] if exact is not None and _SYMBOL.search(q) else _words(q)
     hits: list[tuple[int, int, EmojiInfo]] = []
-    for key in sorted(by_key):
+    for key in sorted(by_key) if words else ():
         e = by_key[key]
         if e.base:
             continue
-        hay = f"{e.name} {e.shortcode} {' '.join(e.keywords)}".lower()
-        if not all(w in hay for w in words):
+        hay = _words(f"{e.name} {e.shortcode} {' '.join(e.keywords)}")
+        if not all(any(h.startswith(w) for h in hay) for w in words):
             continue
         name = e.name.lower()
         if exact is not None and e.key == exact.key:
             score = 0
         elif q in _SLUG.split(name):
             score = 1
-        elif name.startswith(q):
+        elif any(k.lower() == q for k in e.keywords):
             score = 2
-        elif q in name:
+        elif name.startswith(q):
             score = 3
-        else:
+        elif q in name:
             score = 4
+        else:
+            score = 5
         hits.append((score, len(e.name), e))
+    if exact is not None and not exact.base and not any(h[2].key == exact.key for h in hits):
+        hits.append((0, len(exact.name), exact))
     hits.sort(key=lambda h: (h[0], h[1]))
     return [h[2] for h in hits[:limit]]
 

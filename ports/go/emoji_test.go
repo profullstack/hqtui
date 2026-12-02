@@ -68,6 +68,35 @@ func TestEmojifyAndSearch(t *testing.T) {
 	}
 }
 
+func TestEmojiSearchTags(t *testing.T) {
+	top := func(q string, n int) []string {
+		var out []string
+		for _, e := range EmojiSearch(q, n) {
+			out = append(out, e.Char)
+		}
+		return out
+	}
+	has := func(list []string, char string) bool {
+		for _, c := range list {
+			if c == char {
+				return true
+			}
+		}
+		return false
+	}
+	for q, want := range map[string]string{"success": "✅", "deploy": "🚀", "settings": "⚙️", "delete": "🗑️", "thum": "👍", "piñata": "🪅"} {
+		if got := top(q, 5); !has(got, want) {
+			t.Errorf("search %q = %v, want %s", q, got, want)
+		}
+	}
+	if got := top("yes", 20); has(got, "👀") {
+		t.Errorf("search yes matched eyes: %v", got)
+	}
+	if got := top("+1", 5); len(got) != 1 || got[0] != "👍" {
+		t.Errorf("search +1 = %v", got)
+	}
+}
+
 func TestEmojiAreTwoColumns(t *testing.T) {
 	for _, name := range []string{"fire", "thumbs_up_t3", "flag_japan", "keycap_hash", "heart", "woman_technologist_t4"} {
 		if w := StringWidth(EmojiIn(name, EmojiModeEmoji)); w != 2 {

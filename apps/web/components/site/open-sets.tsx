@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 
 import { Code } from "@/components/site/code";
 import { CommandBlock } from "@/components/site/command";
+import { EmojiSearch } from "@/components/site/emoji-search";
 
 /**
  * The OpenIcon and OpenEmoji packs on the home page: samples of both sets,
@@ -181,6 +182,8 @@ export function OpenSets() {
                 </div>
               ))}
             </div>
+
+            <EmojiSearch />
 
             <div className="mt-5 overflow-x-auto rounded-lg border border-white/10 bg-black/60 p-4 font-mono text-sm">
               <table className="w-full min-w-[22rem] border-collapse">

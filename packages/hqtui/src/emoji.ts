@@ -177,29 +177,36 @@ export function emojify(text: string, options: EmojiOptions = {}): string {
   return text.replace(/:([a-z0-9_+-]+):/gi, (whole, name: string) => emoji(name, options) || whole);
 }
 
+/** Words for search: runs of letters and digits in any script, lower case. */
+const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
 /**
- * Emoji whose name, shortcode or keywords match every word of the query, best
- * first: the exact emoji, then names with the query as a whole word (flag:
- * Japan for "japan"), then names starting with it, then the rest.
+ * Emoji whose name, shortcode or keywords have a word starting with every word
+ * of the query ("yes" finds ✅, not 👀 eyes), best first: the exact emoji, then
+ * names with the query as a whole word (flag: Japan for "japan"), then a
+ * keyword or search tag equal to it (✅ for "success"), then names starting
+ * with it, then the rest.
  */
 export function emojiSearch(query: string, limit = 20): EmojiInfo[] {
   const t = load();
   const q = query.trim().toLowerCase().replace(/^:|:$/g, "");
   if (!q) return [];
-  const words = q.split(/[\s_]+/).filter(Boolean);
   const exact = emojiInfo(q);
+  // "+1", "🔥" or "flag: japan" name one emoji; their bare words ("1") would only add noise.
+  const words = exact && /[^\p{L}\p{N}\s_]/u.test(q) ? [] : wordsOf(q);
   const scored: Array<[number, EmojiInfo]> = [];
-  for (const e of t.all) {
+  for (const e of words.length ? t.all : []) {
     if (e.base) continue;
-    const hay = `${e.name} ${e.shortcode} ${e.keywords.join(" ")}`.toLowerCase();
-    if (!words.every((w) => hay.includes(w))) continue;
+    const hay = wordsOf(`${e.name} ${e.shortcode} ${e.keywords.join(" ")}`);
+    if (!words.every((w) => hay.some((h) => h.startsWith(w)))) continue;
     const name = e.name.toLowerCase();
     const score =
       e.key === exact?.key ? 0
       : name.split(/[^a-z0-9]+/).includes(q) ? 1
-      : name.startsWith(q) ? 2
-      : name.includes(q) ? 3
-      : 4;
+      : e.keywords.some((k) => k.toLowerCase() === q) ? 2
+      : name.startsWith(q) ? 3
+      : name.includes(q) ? 4
+      : 5;
     scored.push([score, e]);
   }
   if (exact && !exact.base && !scored.some(([, e]) => e.key === exact.key)) scored.push([0, exact]);
