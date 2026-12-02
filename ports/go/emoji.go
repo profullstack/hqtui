@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // EmojiMode picks the emoji or its text.
@@ -241,28 +242,41 @@ func Emojify(text string) string {
 	return EmojifyIn(text, EmojiModeIn(ProcessEnv(), runningOnWindows()))
 }
 
-// EmojiSearch lists emoji matching every word of the query, best first.
+// EmojiSearch lists emoji with a word starting with every word of the query,
+// best first: the exact emoji, then names with the query as a whole word, then
+// a keyword or search tag equal to it, then names starting with it, then the rest.
 func EmojiSearch(query string, limit int) []EmojiInfo {
 	loadEmoji()
 	q := strings.ToLower(strings.Trim(strings.TrimSpace(query), ":"))
 	if q == "" {
 		return nil
 	}
-	words := strings.FieldsFunc(q, func(r rune) bool { return r == ' ' || r == '_' })
 	exact, hasExact := EmojiInfoOf(q)
+	// "+1", "🔥" or "flag: japan" name one emoji; their bare words ("1") would only add noise.
+	var words []string
+	if !hasExact || !strings.ContainsFunc(q, isSearchSymbol) {
+		words = searchWords(q)
+	}
 	type hit struct {
 		score int
 		e     *EmojiInfo
 	}
 	var hits []hit
 	for _, e := range emojiAll {
-		if e.Base != "" {
+		if e.Base != "" || len(words) == 0 {
 			continue
 		}
-		hay := strings.ToLower(e.Name + " " + e.Shortcode + " " + strings.Join(e.Keywords, " "))
+		hay := searchWords(e.Name + " " + e.Shortcode + " " + strings.Join(e.Keywords, " "))
 		all := true
 		for _, w := range words {
-			if !strings.Contains(hay, w) {
+			found := false
+			for _, h := range hay {
+				if strings.HasPrefix(h, w) {
+					found = true
+					break
+				}
+			}
+			if !found {
 				all = false
 				break
 			}
@@ -271,18 +285,32 @@ func EmojiSearch(query string, limit int) []EmojiInfo {
 			continue
 		}
 		name := strings.ToLower(e.Name)
-		score := 4
+		score := 5
 		switch {
 		case hasExact && e.Key == exact.Key:
 			score = 0
 		case containsWord(name, q):
 			score = 1
-		case strings.HasPrefix(name, q):
+		case hasKeyword(e.Keywords, q):
 			score = 2
-		case strings.Contains(name, q):
+		case strings.HasPrefix(name, q):
 			score = 3
+		case strings.Contains(name, q):
+			score = 4
 		}
 		hits = append(hits, hit{score, e})
+	}
+	if hasExact && exact.Base == "" {
+		seen := false
+		for _, h := range hits {
+			if h.e.Key == exact.Key {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			hits = append(hits, hit{0, &exact})
+		}
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
 		if hits[i].score != hits[j].score {
@@ -298,6 +326,26 @@ func EmojiSearch(query string, limit int) []EmojiInfo {
 		out[i] = *h.e
 	}
 	return out
+}
+
+// searchWords splits text into lower-case runs of letters and digits in any script.
+func searchWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+func isSearchSymbol(r rune) bool {
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsSpace(r) && r != '_'
+}
+
+func hasKeyword(keywords []string, q string) bool {
+	for _, k := range keywords {
+		if strings.ToLower(k) == q {
+			return true
+		}
+	}
+	return false
 }
 
 func containsWord(name, word string) bool {

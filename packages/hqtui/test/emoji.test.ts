@@ -76,6 +76,23 @@ test("search finds by name and keyword, exact first", () => {
   assert.deepEqual(emojiSearch(""), []);
 });
 
+test("search tags: everyday synonyms find the emoji, and words match from their start", () => {
+  const top = (q: string, n = 5) => emojiSearch(q, n).map((e) => e.char);
+  assert.ok(top("success").includes("✅"));
+  assert.ok(top("deploy").includes("🚀"));
+  assert.ok(top("settings").includes("⚙️"));
+  assert.ok(top("delete").includes("🗑️"));
+  assert.ok(top("loading").includes("⏳"));
+  assert.ok(top("happy").includes("😀"));
+  assert.ok(top("error").includes("❌"));
+  assert.ok(!top("yes", 20).includes("👀"), "yes is not a substring match on eyes");
+  assert.ok(!top("wait", 20).includes("🇰🇼"), "wait is not Kuwait");
+  assert.ok(top("thum").includes("👍"), "a partial word still matches while typing");
+  assert.deepEqual(top("+1"), ["👍"], "an alias with symbols names one emoji");
+  assert.deepEqual(top("🔥"), ["🔥"]);
+  assert.ok(top("piñata").includes("🪅"), "letters outside ASCII are word characters");
+});
+
 test("emoji keep tables aligned: every one is two columns", () => {
   for (const name of ["fire", "thumbs_up_t3", "flag_japan", "keycap_hash", "heart", "woman_technologist_t4", "family_man_woman_girl_boy"]) {
     const char = emoji(name, { mode: "emoji" });

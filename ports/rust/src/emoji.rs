@@ -246,41 +246,59 @@ pub fn emojify(text: &str) -> String {
     emojify_in(text, emoji_mode_in(&process_env()))
 }
 
-/// Emoji matching every word of the query, best first.
+/// Words for search: lower-case runs of letters and digits in any script.
+fn search_words(text: &str) -> Vec<String> {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+/// Emoji with a word starting with every word of the query, best first: the
+/// exact emoji, then names with the query as a whole word, then a keyword or
+/// search tag equal to it, then names starting with it, then the rest.
 pub fn emoji_search(query: &str, limit: usize) -> Vec<EmojiInfo> {
     let t = table();
     let q = query.trim().trim_matches(':').to_lowercase();
     if q.is_empty() {
         return Vec::new();
     }
-    let words: Vec<&str> = q.split(|c: char| c.is_whitespace() || c == '_').filter(|w| !w.is_empty()).collect();
-    let exact = emoji_info(&q).map(|e| e.key);
+    let exact = emoji_info(&q);
+    // "+1", "🔥" or "flag: japan" name one emoji; their bare words ("1") would only add noise.
+    let symbol = q.chars().any(|c| !c.is_alphanumeric() && !c.is_whitespace() && c != '_');
+    let words = if exact.is_some() && symbol { Vec::new() } else { search_words(&q) };
+    let exact_key = exact.as_ref().map(|e| e.key.clone());
     let mut hits: Vec<(usize, usize, &EmojiInfo)> = Vec::new();
     for key in &t.sorted {
         let e = &t.by_key[key];
-        if !e.base.is_empty() {
+        if !e.base.is_empty() || words.is_empty() {
             continue;
         }
-        let hay = format!("{} {} {}", e.name, e.shortcode, e.keywords.join(" ")).to_lowercase();
-        if !words.iter().all(|w| hay.contains(w)) {
+        let hay = search_words(&format!("{} {} {}", e.name, e.shortcode, e.keywords.join(" ")));
+        if !words.iter().all(|w| hay.iter().any(|h| h.starts_with(w.as_str()))) {
             continue;
         }
         let name = e.name.to_lowercase();
-        let score = if exact.as_deref() == Some(e.key.as_str()) {
+        let score = if exact_key.as_deref() == Some(e.key.as_str()) {
             0
         } else if name.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == q) {
             1
-        } else if name.starts_with(&q) {
+        } else if e.keywords.iter().any(|k| k.to_lowercase() == q) {
             2
-        } else if name.contains(&q) {
+        } else if name.starts_with(&q) {
             3
-        } else {
+        } else if name.contains(&q) {
             4
+        } else {
+            5
         };
         hits.push((score, e.name.len(), e));
     }
-    hits.sort_by_key(|h| (h.0, h.1));
-    hits.into_iter().take(limit).map(|h| h.2.clone()).collect()
+    let mut out: Vec<(usize, usize, EmojiInfo)> = hits.into_iter().map(|(s, l, e)| (s, l, e.clone())).collect();
+    if let Some(x) = exact {
+        if x.base.is_empty() && !out.iter().any(|h| h.2.key == x.key) {
+            out.push((0, x.name.len(), x));
+        }
+    }
+    out.sort_by_key(|h| (h.0, h.1));
+    out.into_iter().take(limit).map(|h| h.2).collect()
 }
 
 /// Every shortcode in the built-in pack, sorted.
@@ -325,6 +343,12 @@ mod tests {
         assert_eq!(emoji_search("fire", 5)[0].char, "🔥");
         assert!(emoji_search("japan", 20).iter().any(|e| e.char == "🇯🇵"));
         assert!(emoji_search("lol", 20).iter().any(|e| e.char == "😂"));
+        let top = |q: &str, n: usize| emoji_search(q, n).into_iter().map(|e| e.char).collect::<Vec<_>>();
+        for (q, want) in [("success", "✅"), ("deploy", "🚀"), ("settings", "⚙️"), ("delete", "🗑️"), ("thum", "👍"), ("piñata", "🪅")] {
+            assert!(top(q, 5).iter().any(|c| c == want), "{q}: {:?}", top(q, 5));
+        }
+        assert!(!top("yes", 20).iter().any(|c| c == "👀"), "yes is not eyes");
+        assert_eq!(top("+1", 5), vec!["👍".to_string()]);
         for name in ["fire", "thumbs_up_t3", "flag_japan", "keycap_hash", "heart", "woman_technologist_t4"] {
             assert_eq!(string_width(&emoji_in(name, EmojiMode::Emoji)), 2, "{name}");
         }

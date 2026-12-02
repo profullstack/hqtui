@@ -43,6 +43,19 @@ class EmojiTests(unittest.TestCase):
         self.assertIn("🇯🇵", [e.char for e in emoji_search("japan")])
         self.assertIn("😂", [e.char for e in emoji_search("lol")])
 
+    def test_search_tags_and_word_starts(self) -> None:
+        def top(q: str, n: int = 5) -> list[str]:
+            return [e.char for e in emoji_search(q, n)]
+
+        self.assertIn("✅", top("success"))
+        self.assertIn("🚀", top("deploy"))
+        self.assertIn("⚙️", top("settings"))
+        self.assertIn("🗑️", top("delete"))
+        self.assertNotIn("👀", top("yes", 20))
+        self.assertIn("👍", top("thum"))
+        self.assertEqual(top("+1"), ["👍"])
+        self.assertIn("🪅", top("piñata"))
+
     def test_two_columns(self):
         for name in ("fire", "thumbs_up_t3", "flag_japan", "keycap_hash", "heart", "woman_technologist_t4"):
             self.assertEqual(string_width(emoji(name, "emoji")), 2, name)
