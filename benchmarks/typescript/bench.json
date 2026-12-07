@@ -1,0 +1,5 @@
+{
+  "language": "typescript",
+  "order": 0,
+  "run": [["bun", "hqtui.ts"]]
+}
