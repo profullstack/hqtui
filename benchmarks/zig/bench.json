@@ -1,0 +1,6 @@
+{
+  "language": "zig",
+  "order": 5,
+  "build": [["zig", "build", "-j4", "-Doptimize=ReleaseFast"]],
+  "run": [["./zig-out/bin/hqtui-bench"], ["./zig-out/bin/vaxis-bench"]]
+}

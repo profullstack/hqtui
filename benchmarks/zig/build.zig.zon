@@ -1,0 +1,18 @@
+.{
+    .name = .hqtui_benchmarks,
+    .version = "0.0.0",
+    .fingerprint = 0xb1dda045742573cb,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .hqtui = .{ .path = "../../ports/zig" },
+        .vaxis = .{
+            .url = "https://github.com/rockorager/libvaxis/archive/5b0c724e6434de3a259e790e94954d110688ce5f.tar.gz",
+            .hash = "vaxis-0.6.0-BWNV_FcJDQAY-hi2JHq9u7MWVRxQOg0S7V0YBnvfHtmf",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

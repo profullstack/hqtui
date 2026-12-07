@@ -16,6 +16,7 @@ import { ThemeGallery, type ThemeCard } from "@/components/site/theme-gallery";
 import { recordView, themeVotes } from "@/lib/db";
 import { themes } from "@profullstack/hqtui";
 import { LANGUAGES } from "@/lib/languages";
+import { summary as benchSummary } from "@/lib/benchmarks";
 
 /**
  * Written out by hand, these went stale the moment a language was added: the
@@ -138,6 +139,7 @@ export default async function Home() {
   await recordView("/");
   const votes = await themeVotes();
   const voteMap = new Map(votes.map((v) => [v.theme, v.votes]));
+  const bench = benchSummary();
 
   // Only themes with a captured screenshot appear in the gallery.
   const SHOT_THEMES = ["dark", "dracula", "nord", "tokyo-night", "gruvbox", "matrix"];
@@ -182,7 +184,17 @@ export default async function Home() {
               btop-grade dashboards with a one-import API. Own the terminal directly, render
               only what changed, and make beautiful graphics a first-class primitive.
             </p>
-            <Link href="/blog/native-rust-go-python-zig" className="mt-5 inline-flex items-center gap-2 text-sm text-[#5fff87] underline underline-offset-4">
+            <Link
+              href="/benchmark"
+              className="mx-auto mt-6 flex max-w-xl items-center justify-center gap-2 rounded-full border border-[#5fff87]/40 bg-[#5fff87]/10 px-4 py-2 text-sm font-medium text-[#5fff87] transition-colors hover:bg-[#5fff87]/20"
+            >
+              <Gauge className="h-4 w-4 shrink-0" />
+              {bench.total > 0
+                ? `Benchmarked: faster in ${bench.wins} of ${bench.total} head-to-heads vs ratatui, Ink, FTXUI, Rich and more`
+                : `Benchmarks: hqtui vs ratatui, Ink, FTXUI, Rich and more`}
+              <ArrowRight className="h-4 w-4 shrink-0" />
+            </Link>
+            <Link href="/blog/native-rust-go-python-zig" className="mt-3 inline-flex items-center gap-2 text-sm text-[#5fff87] underline underline-offset-4">
               New: native Rust, Go, Python and Zig ports <ArrowRight className="h-4 w-4 shrink-0" />
             </Link>
             <Link href="#icons-emoji" className="mt-2 flex items-center justify-center gap-2 text-sm text-[#5fff87] underline underline-offset-4">
@@ -476,6 +488,9 @@ export default async function Home() {
               Changing <code className="font-mono text-white/80">CPU 72%</code> to{" "}
               <code className="font-mono text-white/80">CPU 73%</code> writes a single character.
             </p>
+            <Link href="/benchmark" className="mt-4 inline-flex items-center gap-2 text-sm text-[#5fff87] underline underline-offset-4">
+              See it against ratatui, Ink, FTXUI, Rich and more in every language <ArrowRight className="h-4 w-4 shrink-0" />
+            </Link>
             <Separator className="my-6 bg-white/10" />
             <p className="font-mono text-xs text-white/50">
               160x50 (8,000 cells) · bun 1.4 · linux x64 · reproduce with{" "}

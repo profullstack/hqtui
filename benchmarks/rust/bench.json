@@ -1,0 +1,6 @@
+{
+  "language": "rust",
+  "order": 1,
+  "build": [["cargo", "build", "--release", "-j4"]],
+  "run": [["./target/release/hqtui-bench"], ["./target/release/ratatui-bench"]]
+}

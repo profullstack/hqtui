@@ -21,7 +21,7 @@ const LINKS = [
   { href: "/docs", label: "Docs" },
   { href: "/blog", label: "Blog" },
   { href: "/#themes", label: "Themes" },
-  { href: "/#performance", label: "Performance" },
+  { href: "/benchmark", label: "Benchmarks" },
 ];
 
 export function SiteNav() {

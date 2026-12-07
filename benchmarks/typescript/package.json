@@ -1,0 +1,10 @@
+{
+  "name": "hqtui-bench-typescript",
+  "private": true,
+  "type": "module",
+  "description": "Competitor dependencies for benchmarks/typescript (Ink). hqtui.ts imports the library from ../../packages/hqtui.",
+  "dependencies": {
+    "ink": "8.0.0",
+    "react": "19.3.1"
+  }
+}

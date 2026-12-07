@@ -1,0 +1,5 @@
+source "https://rubygems.org"
+
+gem "tty-table", "~> 0.12"
+gem "tty-box", "~> 0.7"
+gem "pastel", "~> 0.8"
