@@ -1,0 +1,9 @@
+{
+  "language": "php",
+  "order": 10,
+  "build": [["sh", "../bindings-build.sh"], ["sh", "build.sh"]],
+  "run": [
+    ["php", "-d", "extension=../bindings-build/hqtui_php.so", "hqtui.php"],
+    ["php", "phptui.php"]
+  ]
+}

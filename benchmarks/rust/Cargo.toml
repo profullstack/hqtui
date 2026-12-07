@@ -1,0 +1,24 @@
+[package]
+name = "hqtui-benchmarks"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Standalone: not a member of any workspace in the repository.
+[workspace]
+
+[dependencies]
+hqtui = { path = "../../ports/rust" }
+# unstable-backend-writer exposes CrosstermBackend::writer() so the bytes can be measured.
+ratatui = { version = "=0.30.2", features = ["unstable-backend-writer"] }
+
+[[bin]]
+name = "hqtui-bench"
+path = "src/bin/hqtui.rs"
+
+[[bin]]
+name = "ratatui-bench"
+path = "src/bin/ratatui.rs"
+
+[profile.release]
+opt-level = 3

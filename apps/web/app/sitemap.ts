@@ -10,7 +10,7 @@ import { allChapters } from "@/lib/book";
  * API are not pages.
  */
 export default function sitemap(): MetadataRoute.Sitemap {
-  const pages: MetadataRoute.Sitemap = ["", "/docs", "/widgets", "/showcase", "/apps", "/blog", "/book", "/book/buy"].map(
+  const pages: MetadataRoute.Sitemap = ["", "/docs", "/widgets", "/showcase", "/benchmark", "/apps", "/blog", "/book", "/book/buy"].map(
     (path) => ({ url: `${SITE}${path}`, changeFrequency: "weekly", priority: path === "" ? 1 : 0.7 }),
   );
   const posts: MetadataRoute.Sitemap = allPosts()

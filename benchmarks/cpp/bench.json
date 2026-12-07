@@ -1,0 +1,9 @@
+{
+  "language": "cpp",
+  "order": 7,
+  "build": [
+    ["cmake", "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release"],
+    ["cmake", "--build", "build", "--parallel", "4", "--target", "hqtui-bench", "ftxui-bench"]
+  ],
+  "run": [["./build/hqtui-bench"], ["./build/ftxui-bench"]]
+}

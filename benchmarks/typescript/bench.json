@@ -1,5 +1,6 @@
 {
   "language": "typescript",
   "order": 0,
-  "run": [["bun", "hqtui.ts"]]
+  "build": [["bun", "install", "--frozen-lockfile"]],
+  "run": [["bun", "hqtui.ts"], ["bun", "ink.tsx"]]
 }

@@ -1,0 +1,6 @@
+{
+  "language": "nim",
+  "order": 8,
+  "build": [["sh", "build.sh"]],
+  "run": [["./build/hqtui_bench"], ["./build/illwill_bench"]]
+}

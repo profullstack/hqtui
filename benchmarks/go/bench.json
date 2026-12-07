@@ -1,0 +1,6 @@
+{
+  "language": "go",
+  "order": 2,
+  "build": [["env", "GOFLAGS=-p=4", "go", "build", "-o", "bin/", "./cmd/hqtui", "./cmd/charm"]],
+  "run": [["./bin/hqtui"], ["./bin/charm"]]
+}

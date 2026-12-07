@@ -1,0 +1,6 @@
+{
+  "language": "perl",
+  "order": 11,
+  "build": [["sh", "../bindings-build.sh"], ["sh", "build.sh"]],
+  "run": [["perl", "hqtui.pl"], ["perl", "curses.pl"]]
+}

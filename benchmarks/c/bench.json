@@ -1,0 +1,6 @@
+{
+  "language": "c",
+  "order": 6,
+  "build": [["sh", "build.sh"]],
+  "run": [["./build/hqtui-bench"], ["./build/ncurses-bench"]]
+}

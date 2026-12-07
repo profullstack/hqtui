@@ -1,0 +1,10 @@
+{
+  "language": "ruby",
+  "order": 9,
+  "build": [
+    ["sh", "../bindings-build.sh"],
+    ["bundle", "config", "set", "--local", "path", "vendor/bundle"],
+    ["bundle", "install", "--quiet"]
+  ],
+  "run": [["ruby", "hqtui.rb"], ["ruby", "tty.rb"]]
+}

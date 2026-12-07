@@ -1,0 +1,12 @@
+{
+    "name": "hqtui/bench-php",
+    "description": "php-tui competitor for the hqtui benchmarks",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php-tui/php-tui": "0.2.1"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

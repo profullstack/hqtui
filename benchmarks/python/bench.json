@@ -1,0 +1,6 @@
+{
+  "language": "python",
+  "order": 3,
+  "build": [["sh", "setup.sh"]],
+  "run": [[".venv/bin/python", "hqtui_bench.py"], [".venv/bin/python", "rich_bench.py"]]
+}

@@ -19,7 +19,7 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { cpus, platform, arch, totalmem, release } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const here = resolve(import.meta.dirname);
 const args = process.argv.slice(2);
@@ -112,6 +112,9 @@ if (only.size > 0 && existsSync(jsonPath)) {
   merged = [...previous.filter(r => !fresh.has(r.language)), ...results];
 }
 writeFileSync(jsonPath, JSON.stringify({ machine, results: merged }, null, 2) + "\n");
+// hqtui.com/benchmark renders this copy; the web build only sees apps/web.
+const webCopy = join(here, "..", "apps", "web", "content", "benchmarks.json");
+if (existsSync(dirname(webCopy))) writeFileSync(webCopy, JSON.stringify({ machine, results: merged }, null, 2) + "\n");
 
 const fmtTime = (ns: number | null) =>
   ns == null ? "n/a" : ns >= 1e6 ? `${(ns / 1e6).toFixed(2)} ms` : ns >= 1e3 ? `${(ns / 1e3).toFixed(1)} µs` : `${ns.toFixed(0)} ns`;

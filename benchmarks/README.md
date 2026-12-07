@@ -9,7 +9,7 @@ serial run.
 |---|---|---|
 | TypeScript | `packages/hqtui` | [Ink](https://github.com/vadimdemedes/ink) |
 | Rust | `ports/rust` | [ratatui](https://ratatui.rs) |
-| Go | `ports/go` | [Lip Gloss](https://github.com/charmbracelet/lipgloss) (Bubble Tea's renderer) |
+| Go | `ports/go` | [Lip Gloss](https://github.com/charmbracelet/lipgloss) and [ultraviolet](https://github.com/charmbracelet/ultraviolet) (the cell differ Bubble Tea v2 renders through) |
 | Python | `ports/python` | [Rich](https://github.com/Textualize/rich) |
 | Zig | `ports/zig` | [libvaxis](https://github.com/rockorager/libvaxis) |
 | C | `ports/c` | [ncurses](https://invisible-island.net/ncurses/) |
@@ -74,9 +74,9 @@ rest. Rows that do not fit are clipped (the library's normal behaviour).
 
 - `scene.full`: every tick builds and renders the scene from scratch and encodes
   the whole frame (as if to a blank terminal).
-- `scene.update`: every tick changes row `tick % 60`'s CPU to
-  `((tick * 7) % 1000) / 10`, rebuilds and renders the scene, and encodes only
-  the difference from the previous frame. Libraries without a differ (Rich,
+- `scene.update`: every tick changes row `t % 60`'s CPU to
+  `((t * 7) % 1000) / 10`, where `t = tick + 100` counts from 0 including warm-up, rebuilds and renders the scene, and encodes only
+  the difference from the previous frame. Libraries without a differ (Rich, FTXUI,
   Lip Gloss, TTY, Ink's string output) emit the whole frame and say so in `note`.
 
 Use each library's idiomatic widgets (ratatui `Table` in a `Block`, Lip Gloss
