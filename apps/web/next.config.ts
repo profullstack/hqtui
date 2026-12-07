@@ -16,7 +16,10 @@ const CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' https://crawlproof.com https://cdn.jsdelivr.net",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://pwamart.com https://built.indie.pit.world",
+  // Any https image. The shared @profullstack/footer (0.7.12) shows directory
+  // badges from a dozen hosts and adds more over time; an allowlist here blocked
+  // 16 of its 18 images on 2026-12-07. Images cannot run script, so this is cheap.
+  "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
   "connect-src 'self' https://crawlproof.com https://pit.world",
   // The home page ad.network unit is an iframe to crawlproof's ad frame.
