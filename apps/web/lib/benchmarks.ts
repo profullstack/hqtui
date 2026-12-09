@@ -86,7 +86,7 @@ export function byLanguage(): LanguageResult[] {
 export function summary() {
   const all = byLanguage().flatMap((l) => l.comparisons).filter((c) => c.speedup != null);
   const wins = all.filter((c) => (c.speedup ?? 0) > 1).length;
-  const competitors = [...new Set(rows.filter((r) => !isHq(r)).map((r) => r.library))];
+  const competitors = [...new Set(rows.filter((r) => !isHq(r)).map((r) => r.library.replace(/ \(native\)$/, "")))];
   const sorted = all.map((c) => c.speedup!).sort((a, b) => a - b);
   const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
   return { wins, total: all.length, competitors, languages: byLanguage().length, median };

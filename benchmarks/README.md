@@ -7,7 +7,7 @@ serial run.
 
 | Language | hqtui implementation | Compared against |
 |---|---|---|
-| TypeScript | `packages/hqtui` | [Ink](https://github.com/vadimdemedes/ink) |
+| TypeScript | `packages/hqtui` | [Ink](https://github.com/vadimdemedes/ink) and [vercel-labs/tui](https://github.com/vercel-labs/tui), on Bun and compiled to native with scriptc |
 | Rust | `ports/rust` | [ratatui](https://ratatui.rs) |
 | Go | `ports/go` | [Lip Gloss](https://github.com/charmbracelet/lipgloss) and [ultraviolet](https://github.com/charmbracelet/ultraviolet) (the cell differ Bubble Tea v2 renders through) |
 | Python | `ports/python` | [Rich](https://github.com/Textualize/rich) |

@@ -1,1 +1,5 @@
 node_modules/
+.shim/
+.scriptc*/
+vercel-tui-native
+vercel-tui.ll

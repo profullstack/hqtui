@@ -15,9 +15,9 @@ export const dynamic = "force-dynamic";
 const SOURCE = "https://github.com/profullstack/hqtui/tree/main/benchmarks";
 
 export const metadata: Metadata = {
-  title: "Benchmarks: hqtui vs ratatui, Ink, FTXUI, Rich and more",
+  title: "Benchmarks: hqtui vs ratatui, Ink, vercel-labs/tui, FTXUI, Rich and more",
   description:
-    "hqtui benchmarked against the go-to terminal UI library in every language it ships in: ratatui, Ink, Lip Gloss, Rich, FTXUI, ncurses, libvaxis, illwill, php-tui and TTY. Same workloads, same machine, reproducible.",
+    "hqtui benchmarked against the go-to terminal UI library in every language it ships in: ratatui, Ink, vercel-labs/tui, Lip Gloss, Rich, FTXUI, ncurses, libvaxis, illwill, php-tui and TTY. Same workloads, same machine, reproducible.",
 };
 
 const label = (id: string) => WORKLOADS.find((w) => w.id === id)?.label ?? id;
