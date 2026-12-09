@@ -70,7 +70,7 @@ Run the examples:
 
 ```bash
 zig build run-hello        # the smallest app
-zig build run-dashboard    # full native ten-screen demo
+zig build run-dashboard    # full native eleven-screen demo
 zig build run-dashboard -- --sim # generated sample telemetry
 zig build run-dashboard-mini     # small library example
 zig build run-screenshot   # renders to stdout, no TTY needed

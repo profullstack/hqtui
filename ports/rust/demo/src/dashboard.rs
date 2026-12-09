@@ -10,6 +10,20 @@ use hqtui::{
 };
 use serde_json::Value;
 
+/// Decimals the way the reference's `toFixed` rounds them: a value exactly
+/// halfway goes up, where Rust's formatter goes to even. Resident sizes are
+/// whole pages, so 1.125 MiB is an everyday reading. For `v` of zero or more.
+pub fn fixed(v: f64, digits: usize) -> String {
+    // Only a value ending on this power of two can be exactly halfway.
+    let half = v * (1u64 << (digits + 1)) as f64;
+    let tie = half.fract() == 0. && half % 2. == 1.;
+    let v = if tie {
+        f64::from_bits(v.to_bits() + 1)
+    } else {
+        v
+    };
+    format!("{v:.digits$}")
+}
 pub fn bytes(v: f64, digits: usize) -> String {
     if !v.is_finite() {
         return "—".into();
@@ -21,12 +35,8 @@ pub fn bytes(v: f64, digits: usize) -> String {
         v /= 1024.;
         unit += 1;
     }
-    format!(
-        "{:.*} {}",
-        if unit == 0 { 0 } else { digits },
-        v,
-        units[unit]
-    )
+    let digits = if unit == 0 { 0 } else { digits };
+    format!("{} {}", fixed(v, digits), units[unit])
 }
 pub fn percent(v: f64) -> String {
     format!("{:.0}%", (v.clamp(0., 1.) * 100.).round())

@@ -1,7 +1,8 @@
+use crate::{memory::MemoryTracker, memory_screen::Cursor};
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-pub const SCREENS: [&str; 10] = [
+pub const SCREENS: [&str; 11] = [
     "dashboard",
     "traffic",
     "sessions",
@@ -12,7 +13,14 @@ pub const SCREENS: [&str; 10] = [
     "themes",
     "input",
     "stress",
+    "memory",
 ];
+/// Where the memory screen sits in `SCREENS`.
+pub const MEMORY: usize = 10;
+/// The key that jumps straight to each screen. Digits run out at ten, so the
+/// rest take a letter.
+pub const SCREEN_KEYS: [&str; SCREENS.len()] =
+    ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "m"];
 pub const THEMES: [&str; 9] = [
     "dark",
     "dracula",
@@ -134,6 +142,12 @@ pub struct State {
     pub palette_index: usize,
     pub key_log: Vec<Value>,
     pub panes: Panes,
+    /// Memory screen: what it has seen, and the time it is drawing.
+    pub memory: MemoryTracker,
+    pub memory_now: f64,
+    pub memory_cursor: RefCell<Cursor>,
+    /// Set by `r`, for whoever keeps the clock to start the script over.
+    pub replay: bool,
     pub focused: BTreeMap<usize, String>,
     pub missing: Vec<String>,
 }
@@ -181,6 +195,10 @@ impl State {
             palette_index: 0,
             key_log: vec![],
             panes: Rc::new(RefCell::new(BTreeMap::new())),
+            memory: MemoryTracker::new(),
+            memory_now: 0.,
+            memory_cursor: RefCell::default(),
+            replay: false,
             focused: BTreeMap::new(),
             missing: vec![],
         };
@@ -298,7 +316,10 @@ impl State {
     pub fn commands(&self) -> Vec<String> {
         SCREENS
             .iter()
-            .copied()
+            .map(|name| match *name {
+                "memory" => "Go to Memory",
+                name => name,
+            })
             .chain(["pause", "sort CPU", "sort memory"])
             .filter(|name| name.to_lowercase().contains(&self.query.to_lowercase()))
             .map(str::to_owned)
@@ -338,7 +359,9 @@ impl State {
                     if let Some(action) =
                         matches.get(self.palette_index.min(matches.len().saturating_sub(1)))
                     {
-                        if let Some(i) = SCREENS.iter().position(|v| v == action) {
+                        if action == "Go to Memory" {
+                            self.screen = MEMORY
+                        } else if let Some(i) = SCREENS.iter().position(|v| v == action) {
                             self.screen = i
                         } else if action == "pause" {
                             self.paused = !self.paused
@@ -416,7 +439,9 @@ impl State {
             "space" => self.paused = !self.paused,
             "enter" => self.modal = true,
             "e" if self.screen == 5 || self.screen == 8 => self.editing = true,
-            "tab" => self.screen = (self.screen + 1) % 10,
+            "tab" => self.screen = (self.screen + 1) % SCREENS.len(),
+            "m" => self.screen = MEMORY,
+            "r" if self.screen == MEMORY && !self.real => self.replay = true,
             "right" if self.screen == 7 => self.theme = (self.theme + 1) % THEMES.len(),
             "left" if self.screen == 7 => {
                 self.theme = (self.theme + THEMES.len() - 1) % THEMES.len()
@@ -449,6 +474,7 @@ impl State {
                             "",
                             "",
                             "",
+                            "memory.apps",
                         ][self.screen];
                         if self.panes.borrow().contains_key(preferred) {
                             return Some(preferred.into());

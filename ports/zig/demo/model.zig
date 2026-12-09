@@ -1,6 +1,10 @@
 const std = @import("std");
+const memory = @import("memory.zig");
 pub const Value = std.json.Value;
-pub const screens = [_][]const u8{ "dashboard", "traffic", "sessions", "network", "services", "components", "graphics", "themes", "input", "stress" };
+pub const screens = [_][]const u8{ "dashboard", "traffic", "sessions", "network", "services", "components", "graphics", "themes", "input", "stress", "memory" };
+/// The key that jumps straight to each screen. Digits run out at ten.
+pub const screen_keys = "1234567890m";
+pub const memory_screen = 10;
 pub const themes = [_][]const u8{ "dark", "dracula", "nord", "tokyo-night", "gruvbox", "matrix", "monochrome", "high-contrast", "light" };
 pub fn eq(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
@@ -144,8 +148,14 @@ pub const State = struct {
     output_bytes: usize = 0,
     slider: f64 = 0.7,
     clock: [8]u8 = "12:00:00".*,
-    panes: [80]Pane = [_]Pane{.{}} ** 80,
-    focused: [10]usize = .{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    panes: [screens.len * 8]Pane = [_]Pane{.{}} ** (screens.len * 8),
+    focused: [screens.len]usize = [_]usize{1} ++ [_]usize{0} ** (screens.len - 1),
+    /// Memory screen: what it has seen, and the time it is drawing.
+    memory: memory.Tracker,
+    memory_now: f64 = 0,
+    memory_cursor: memory.Cursor = .{},
+    /// Set by a key, which knows no time; the main loop restarts the script.
+    memory_replay: bool = false,
     missing: []const u8 = "",
     cpu_previous: [257][2]f64 = [_][2]f64{.{ 0, 0 }} ** 257,
     net_previous: [2]f64 = .{ 0, 0 },
@@ -160,7 +170,7 @@ pub const State = struct {
     session_history: [240]f64 = [_]f64{0} ** 240,
     connection_history: [240]f64 = [_]f64{0} ** 240,
     pub fn init(gpa: std.mem.Allocator, real: bool, seed: u32) !State {
-        var result = State{ .parsed = try std.json.parseFromSlice(Value, gpa, @embedFile("sample.json"), .{}), .gpa = gpa, .real = real, .seed = seed };
+        var result = State{ .parsed = try std.json.parseFromSlice(Value, gpa, @embedFile("sample.json"), .{}), .gpa = gpa, .memory = .{ .gpa = gpa }, .real = real, .seed = seed };
         if (real) {
             blank(&result.parsed.value);
             ptr(&result.parsed.value, "telemetry.http").* = .null;
@@ -172,6 +182,8 @@ pub const State = struct {
     }
     pub fn deinit(self: *State) void {
         self.parsed.deinit();
+        self.memory.deinit();
+        self.memory_cursor.order.deinit(self.gpa);
     }
     /// The seam between panels: zero while collapsed, so their borders merge.
     /// The library merges a seam only where two bordered siblings already
@@ -359,13 +371,15 @@ pub const State = struct {
         } else if (eq(k, "e") and (self.screen == 5 or self.screen == 8)) {
             self.editing = true;
         } else if (eq(k, "tab")) {
-            self.screen = (self.screen + 1) % 10;
+            self.screen = (self.screen + 1) % screens.len;
         } else if (eq(k, "left") and self.screen == 7) {
             self.theme = (self.theme + themes.len - 1) % themes.len;
         } else if (eq(k, "right") and self.screen == 7) {
             self.theme = (self.theme + 1) % themes.len;
-        } else if (k.len == 1 and std.mem.indexOfScalar(u8, "1234567890", k[0]) != null) {
-            self.screen = std.mem.indexOfScalar(u8, "1234567890", k[0]).?;
+        } else if (eq(k, "r") and self.screen == memory_screen and !self.real) {
+            self.memory_replay = true;
+        } else if (k.len == 1 and std.mem.indexOfScalar(u8, screen_keys, k[0]) != null) {
+            self.screen = std.mem.indexOfScalar(u8, screen_keys, k[0]).?;
         } else {
             const delta: i64 = if (eq(k, "up")) -1 else if (eq(k, "down")) 1 else if (eq(k, "pageup")) -10 else if (eq(k, "pagedown")) 10 else if (eq(k, "home")) -1000000 else if (eq(k, "end")) 1000000 else 0;
             self.panes[self.screen * 8 + self.focused[self.screen]].move(delta);

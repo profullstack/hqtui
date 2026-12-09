@@ -100,7 +100,7 @@ Run the examples to see it working:
 
 ```bash
 cargo run --example hello        # the smallest app
-cargo run --example dashboard    # full native ten-screen hqtui-demo
+cargo run --example dashboard    # full native eleven-screen hqtui-demo
 cargo run --example dashboard -- --sim  # generated sample telemetry
 cargo run --example dashboard-mini     # the small library example
 cargo run --example screenshot   # renders to stdout, no TTY needed
@@ -114,7 +114,7 @@ checkout, mise users can run:
 (cd hqtui/ports/rust && mise exec rust@1.97.1 -- cargo run --example dashboard)
 ```
 
-Use `1`–`9` / `0` or Tab for screens, F2 for themes, F3 for the process filter,
+Use `1`–`9` / `0`, `m` (memory) or Tab for screens, F2 for themes, F3 for the process filter,
 F6 for sorting, Ctrl+K for the palette, Space to pause, and q to quit.
 For a deterministic, non-interactive preview:
 
