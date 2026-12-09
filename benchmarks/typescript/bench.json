@@ -1,6 +1,6 @@
 {
   "language": "typescript",
   "order": 0,
-  "build": [["bun", "install", "--frozen-lockfile"]],
-  "run": [["bun", "hqtui.ts"], ["bun", "ink.tsx"]]
+  "build": [["bun", "install", "--frozen-lockfile"], ["sh", "build-native.sh"]],
+  "run": [["bun", "hqtui.ts"], ["bun", "ink.tsx"], ["bun", "vercel-tui.ts"], ["./vercel-tui-native", "--native"]]
 }
