@@ -12,7 +12,7 @@ int main(int argc, char **argv) {
     demo::State s;
     s.data = demo::Json::parse(demo::sample_json);
     if (argc > 5)
-      for (int i = 0; i < 10; i++)
+      for (int i = 0; i < demo::screen_count; i++)
         if (std::string(argv[5]) == demo::screens[i])
           s.screen = i;
     for (int i = 0; i < 9; i++)
@@ -24,15 +24,26 @@ int main(int argc, char **argv) {
     // running demo. The parity fixtures cover both modes because collapsing
     // changes the layout, not only the glyphs.
     bool collapsed = false;
-    for (int i = 1; i < argc; i++)
+    for (int i = 1; i < argc; i++) {
       if (std::string(argv[i]) == "--collapsed")
         collapsed = true;
+      // --trace FILE NOW: what the memory screen draws, as recorded up to NOW.
+      if (std::string(argv[i]) == "--trace" && i + 2 < argc) {
+        std::ifstream in(argv[i + 1], std::ios::binary);
+        std::string source{std::istreambuf_iterator<char>(in), {}};
+        s.memory_now = std::stod(argv[i + 2]);
+        demo::record_trace(s.memory, demo::Json::parse(source)["trace"],
+                           s.memory_now);
+      }
+    }
     s.collapse = collapsed;
     hqtui::UI ui(frame.surface(t), false, 0, nullptr, collapsed);
     if (s.screen == 0)
       demo::dashboard(ui, s);
     else if (s.screen < 5)
       demo::telemetry(ui, s);
+    else if (s.screen == demo::memory_index)
+      demo::memory_screen(ui, s);
     else
       demo::showcase(ui, s);
     ui.flush();

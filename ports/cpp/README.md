@@ -5,8 +5,8 @@ C++ objects. `Buffer` and `Encoder` own their native objects with move-only RAII
 rendered output is borrowed as `std::string_view` until the next encode call.
 Both static and shared linking work. Public APIs remain experimental.
 
-The ten-screen native demo now renders the TypeScript reference layouts, using
-the C renderer plus C++ widgets and Linux collectors. All 120 screen-body reference
+The eleven-screen native demo now renders the TypeScript reference layouts, using
+the C renderer plus C++ widgets and Linux collectors. All 268 screen-body reference
 frames match exactly on Linux. This is not a claim that every library API, OS
 collector or interaction is complete. [Acceptance checklist](../c/STATUS.md).
 
@@ -25,7 +25,7 @@ revision changes. `c++` is an alias for `cpp`.
 The terminal supports Linux/macOS; live collectors require Linux. macOS defaults
 to explicitly labelled sample data. Use `--sim`
 for sample data, `--snapshot` for headless text, `--screen traffic` for a specific
-tab. Use 1–9/0 or Tab to switch, F2 for themes, F3 for process filtering, F6 for
+tab. Use 1–9/0, m (memory) or Tab to switch, F2 for themes, F3 for process filtering, F6 for
 sorting, Ctrl+K for the palette and q to quit. Mouse selection/scrolling is native.
 The first frame does not wait for collectors. Utility subprocesses have bounded
 output/deadlines and are cancelled when quitting; no service is modified.

@@ -51,7 +51,8 @@ def terminal(language, custom=False, terminate=False):
         if not custom:
             for key,label in [(b'2',b'Protocols'),(b'3',b'Active Sessions'),(b'4',b'Connections'),
                               (b'5',b'Filesystems'),(b'6',b'Buttons & Inputs'),(b'7',b'Braille'),
-                              (b'8',b'Theme'),(b'9',b'Last Events'),(b'0',b'Full-screen churn')]:
+                              (b'8',b'Theme'),(b'9',b'Last Events'),(b'0',b'Full-screen churn'),
+                              (b'm',b'Apps by memory')]:
                 output.clear();os.write(master,key);frame(label)
         fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',30,80,0,0))
         if terminate: os.kill(proc.pid,signal.SIGTERM)
@@ -71,6 +72,15 @@ def terminal(language, custom=False, terminate=False):
 
 def main():
     cases=json.loads((ROOT/'ports/conformance/fixtures/demo-parity.json').read_text())
+    # The memory screen draws a history, so each of its cases carries the trace in
+    # place of the bare screen name; the render programs pass it along untouched.
+    memory=json.loads((ROOT/'ports/conformance/fixtures/demo-memory.json').read_text())
+    assert len(memory['cases'])==28,len(memory['cases'])
+    cases+=[{**{key:case[key] for key in ('width','height','theme','collapsed','hashes')},
+             'label':f"memory at {case['now']} s",
+             'screen':json.dumps({'screen':'memory','now':case['now'],
+                                  'trace':[entry for entry in memory['trace'] if entry['time']<=case['now']]})}
+            for case in memory['cases']]
     # Custom API is exercised separately: all binding languages submit this tree,
     # and their own builders are tested by core and interactive hello programs.
     tree={'type':'col','children':[
@@ -94,7 +104,7 @@ def main():
         result=invoke(language,f'tests/render.{suffix}',input=payload)
         frames=[json.loads(line) for line in result.stdout.splitlines()]
         assert len(frames)==len(all_cases),(language,len(frames))
-        failures=[(case['screen'],case['width'],case['height'],case['theme'],
+        failures=[(case.get('label',case['screen']),case['width'],case['height'],case['theme'],
                    'collapsed' if case.get('collapsed') else 'open',
                    [i for i,(a,b) in enumerate(zip(actual,case['hashes'])) if a!=b])
                   for case,actual in zip(cases,frames) if actual!=case['hashes']]
@@ -103,11 +113,11 @@ def main():
         else: assert frames[len(cases):]==baseline,(language,'custom widget mismatch')
         for custom_terminal in [False,True]:
             for terminate in [False,True]: terminal(language,custom_terminal,terminate)
-        for screen in (['dashboard','traffic','sessions','network','services'] if sys.platform.startswith('linux') else []):
+        for screen in (['dashboard','traffic','sessions','network','services','memory'] if sys.platform.startswith('linux') else []):
             output=invoke(language,f'examples/dashboard.{suffix}',
                           ['--real','--snapshot','--screen',screen,'--width','200','--height','60']).stdout
             assert 'simulated' not in output and len(output.splitlines())==60,(language,screen)
-        print(f'{language}: {len(cases)} exact reference frames (both border modes), 6 custom frames, ten tabs, custom app, resize and q/signals passed',flush=True)
+        print(f'{language}: {len(cases)} exact reference frames (both border modes), 6 custom frames, eleven tabs, custom app, resize and q/signals passed',flush=True)
     if sys.platform.startswith('linux'):
         demos={language:[*command,str(ROOT/'ports'/language/'examples'/f'dashboard.{EXT[language]}')]
                for language,command in COMMANDS.items()}

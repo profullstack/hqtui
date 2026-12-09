@@ -15,11 +15,11 @@ string views and value types, not a second render loop or foreign runtime.
 - Buffer-local Unicode pools compare by text, not coincidentally equal IDs.
 - Malformed UTF-8 is replaced, not re-emitted as raw C1 control bytes.
 - Separate installed C and C++ consumer builds.
-- C++ ten-screen demo and deferred widget layout layer: all 120 shared TS screen
+- C++ eleven-screen demo and deferred widget layout layer: all 268 shared TS screen
   bodies match exact glyph/color/attribute hashes on Linux.
 - C++ real Linux collectors, bounded/cancellable utility subprocesses and an
   asynchronous initial load; no JavaScript or another demo executable at runtime.
-- C++ PTY launch, ten-tab switching, overlay, resize, q/SIGTERM and restoration.
+- C++ PTY launch, eleven-tab switching, overlay, resize, q/SIGTERM and restoration.
 - Real collector fixture checks for sensors/GPU, protocols/SSH, sessions, HTTP
   routes (query strings redacted) and Docker container rows.
 

@@ -1,19 +1,28 @@
 #pragma once
 #include "json.hpp"
+#include "memory.hpp"
 #include <chrono>
 #include <iomanip>
+#include <iterator>
 #include <sstream>
 namespace demo {
 using namespace hqtui;
 inline constexpr const char *screens[] = {
     "dashboard",  "traffic",  "sessions", "network", "services",
-    "components", "graphics", "themes",   "input",   "stress"};
+    "components", "graphics", "themes",   "input",   "stress",
+    "memory"};
+inline constexpr int screen_count = int(std::size(screens));
+inline constexpr int memory_index = screen_count - 1;
 inline constexpr const char *themes[] = {
     "dark",   "dracula",    "nord",          "tokyo-night", "gruvbox",
     "matrix", "monochrome", "high-contrast", "light"};
 inline std::string fixed(double v, int digits = 0) {
   if (!std::isfinite(v))
     return "—";
+  // toFixed rounds an exact tie away from zero; a stream rounds it to even.
+  double doubled = std::ldexp(v, digits + 1);
+  if (std::fmod(std::abs(doubled), 2) == 1)
+    v = std::nextafter(v, v > 0 ? HUGE_VAL : -HUGE_VAL);
   std::ostringstream s;
   s.imbue(std::locale::classic());
   s << std::fixed << std::setprecision(digits) << v;
@@ -106,6 +115,12 @@ struct State {
   std::size_t changed_cells = 0, output_bytes = 0;
   std::string clock = "12:00:00", input = "", filter, query, last_key = "—",
               last_mouse = "—", focused = "dashboard.processes";
+  /// Memory screen: what it has seen, and the time it is drawing.
+  MemoryTracker memory;
+  double memory_now = 0;
+  MemoryCursor memory_cursor;
+  /// Asks the main loop, which owns the clock, to start the script over.
+  bool memory_replay = false;
   std::vector<std::string> key_log;
   std::map<std::string, Pane> panes;
   std::vector<Region> regions;
@@ -177,5 +192,6 @@ inline std::vector<LogEntry> logs(const Json &data) {
 void dashboard(UI &, State &);
 void telemetry(UI &, State &);
 void showcase(UI &, State &);
+void memory_screen(UI &, State &);
 void render(UI &, State &, bool body = false);
 } // namespace demo

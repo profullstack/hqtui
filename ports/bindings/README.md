@@ -10,7 +10,7 @@ Nim compiles the engine from source into the program (no shared library) and
 requires Nim 2.2.4+; it installs with Nimble, see [Nim](../nim/README.md).
 Ruby uses Fiddle. Perl uses FFI::Platypus. PHP prefers a tiny compiled Zend adapter
 to the same C ABI (so FFI need not be enabled); an FFI path is available otherwise.
-The full ten-screen example calls the shared C++ demo **inside the language VM**,
+The full eleven-screen example calls the shared C++ demo **inside the language VM**,
 including its Linux collectors, responsive layouts, input and terminal loop.
 This explicit reuse is how demo fixes reach all four bindings together.
 
@@ -73,9 +73,9 @@ included, but those packages have **not** been published to their registries.
 - [Protocol and limits](PROTOCOL.md), [C ABI](include/hqtui_bindings.h).
 
 Compile Nim first with `sh ports/nim/tests/build.sh` from the repository root.
-The acceptance runner `tests/check.py` uses the actual language runtimes, checks 240 shared
+The acceptance runner `tests/check.py` uses the actual language runtimes, checks 268 shared
 TypeScript demo-body frames per binding, exercises independent widget builders,
-UTF-8, errors, ownership, diff/resize, ten-tab PTYs, custom interactive apps and
+UTF-8, errors, ownership, diff/resize, eleven-tab PTYs, custom interactive apps and
 signal cleanup. Linux additionally checks live snapshots and injected sensor,
 traffic, session, HTTP and container data through the real collectors. Core memory/error-path
 checks run through the native ABI under address/undefined-behavior sanitizers.

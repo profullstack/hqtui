@@ -37,6 +37,14 @@ int main() {
     check(!hqb_resize(s, 501, 200));
     check(hqb_render(s, "unknown") == nullptr);
     check(hqb_demo_frame(s, "missing", "text") == nullptr);
+    check(hqb_demo_frame(s, "{", "text") == nullptr);
+    check(hqb_demo_frame(s, R"({"screen":"missing"})", "text") == nullptr);
+    check(hqb_demo_frame(s, "memory", "text") != nullptr);
+    std::string traced = hqb_demo_frame(
+        s,
+        R"({"screen":"memory","now":2,"trace":[{"time":0,"clock":"","total":100,"used":50,"apps":[{"name":"traced-app","bytes":40,"processes":1,"largest":40}]}]})",
+        "text");
+    check(traced.find("traced-app") != traced.npos);
     check(hqb_demo("{}", 2) == -1);
     check(hqb_demo("[1]", 3) == -1);
     check(hqb_poll(s, 0) == nullptr);

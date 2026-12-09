@@ -41,6 +41,8 @@ const
 {.compile(engine / "cpp/demo/dashboard.cpp", cppFlags).}
 {.compile(engine / "cpp/demo/telemetry.cpp", cppFlags).}
 {.compile(engine / "cpp/demo/showcase.cpp", cppFlags).}
+{.compile(engine / "cpp/demo/memory.cpp", cppFlags).}
+{.compile(engine / "cpp/demo/memory_screen.cpp", cppFlags).}
 {.compile(engine / "bindings/src/bridge.cpp", cppFlags).}
 when defined(macosx):
   {.passL: "-lc++".}
