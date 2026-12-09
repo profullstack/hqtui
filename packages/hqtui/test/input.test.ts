@@ -205,3 +205,28 @@ test("flush mid-paste keeps a partial end marker held back", () => {
     assert.ok(key, `flush() at cut ${cut} wedged the parser`);
   }
 });
+
+test("a terminal that reports key releases changes nothing about a press", () => {
+  // The same keys, as the kitty protocol sends them.
+  const same: [string, string][] = [
+    ["a", "\x1b[97;;97u"], ["A", "\x1b[97:65;2;65u"], ["\x03", "\x1b[99;5u"], ["\x1b[A", "\x1b[1;1:1A"], ["\x1b[1;5C", "\x1b[1;5:1C"],
+    ["\x1b[3~", "\x1b[3;1:2~"], ["\r", "\x1b[13u"], ["\x7f", "\x1b[127;1:1u"], [" ", "\x1b[32;;32u"], ["\x1b[Z", "\x1b[9;2u"],
+    ["\x1bb", "\x1b[98;3u"], ["é", "\x1b[233;;233u"], ["?", "\x1b[47:63;2;63u"],
+  ];
+  for (const [plain, kitty] of same) {
+    const { raw: _a, ...want } = keys(plain)[0];
+    const { raw: _b, ...got } = keys(kitty)[0];
+    assert.deepEqual(got, want, kitty);
+  }
+  assert.equal(keys("\x1b[27u")[0].key, "escape");
+});
+
+test("a key coming up is an event of its own, and a lone modifier is none", () => {
+  const parser = new InputParser();
+  assert.deepEqual(parser.parse("\x1b[119;1:3u"), [{ type: "keyup", name: "w" }]);
+  assert.deepEqual(parser.parse("\x1b[1;1:3D"), [{ type: "keyup", name: "left" }]);
+  assert.deepEqual(parser.parse("\x1b[6;1:3~"), [{ type: "keyup", name: "pagedown" }]);
+  assert.deepEqual(parser.parse("\x1b[57441;2u"), []);
+  assert.deepEqual(parser.parse("\x1b[119;1:"), [], "cut in half");
+  assert.deepEqual(parser.parse("3u"), [{ type: "keyup", name: "w" }]);
+});

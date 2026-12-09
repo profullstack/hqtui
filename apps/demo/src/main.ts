@@ -16,10 +16,14 @@ import {
   componentsScreen, dashboardScreen, graphicsScreen, inputScreen, memoryScreen, networkScreen, servicesScreen,
   sessionsScreen, stressScreen, themesScreen, trafficScreen, worldScreen,
 } from "./screens/index.ts";
+import { PIECES } from "./gallery/index.ts";
+import { findPiece, runGallery } from "./gallery/run.ts";
 import { scenario } from "./memory.ts";
 import { clock, num } from "./format.ts";
 
 interface Options {
+  /** A gallery piece to run instead, or "gallery" for the list of them. */
+  piece: string;
   real: boolean;
   seed: number;
   fps: number;
@@ -30,6 +34,7 @@ interface Options {
 
 function parseArgs(argv: string[]): Options {
   const options: Options = {
+    piece: "",
     real: true,
     seed: 1337,
     fps: 30,
@@ -50,6 +55,8 @@ function parseArgs(argv: string[]): Options {
       case "--theme": options.theme = value ?? "dark"; i++; break;
       case "--screen": options.screen = (value as ScreenName) ?? "dashboard"; i++; break;
       case "--interval": options.interval = intervalMs(value); i++; break;
+      case "gallery": options.piece = arg; break;
+      default: if (findPiece(arg)) options.piece = arg; break;
       case "-h":
       case "--help": printHelp(); process.exit(0);
       case "-v":
@@ -64,6 +71,8 @@ function printHelp(): void {
 
 Usage:
   hqtui-demo [options]
+  hqtui-demo gallery       Small apps that show off the library
+  hqtui-demo <piece>       One of them: ${PIECES.map((piece) => piece.name).join(", ")}
 
 Options:
   --sim              Use the deterministic simulation instead of real metrics
@@ -105,6 +114,7 @@ const PALETTE_COMMANDS: { label: string; hint: string; run: (state: ReturnType<t
 
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
+  if (options.piece) return runGallery(options.piece, options);
   const collector = await createCollector({ real: options.real, seed: options.seed });
   await collector.refresh(options.interval / 1000);
 

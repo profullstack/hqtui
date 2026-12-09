@@ -31,6 +31,11 @@ export const ansi = {
   focusOn: `${CSI}?1004h`,
   focusOff: `${CSI}?1004l`,
 
+  // Kitty keyboard: 1 unambiguous escapes + 2 event types + 8 every key as an
+  // escape (letters say nothing on the way up without it) + 16 the text typed.
+  keyReleaseOn: `${CSI}>27u`,
+  keyReleaseOff: `${CSI}<u`,
+
   /** Atomic frame: the terminal shows nothing until endSync. Kills tearing. */
   beginSync: `${CSI}?2026h`,
   endSync: `${CSI}?2026l`,

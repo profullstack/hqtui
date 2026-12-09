@@ -62,7 +62,7 @@ export {
 } from "./layout.ts";
 
 // Input
-export { InputParser, matchKey, type InputEvent, type KeyEvent, type MouseEvent, type PasteEvent, type FocusEvent } from "./input.ts";
+export { InputParser, matchKey, type InputEvent, type KeyEvent, type KeyUpEvent, type MouseEvent, type PasteEvent, type FocusEvent } from "./input.ts";
 
 // Text
 export { stringWidth, truncate, fit, wrap, graphemes, charWidth } from "./unicode.ts";

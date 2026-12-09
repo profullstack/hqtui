@@ -38,6 +38,11 @@ export interface TerminalOptions {
   hideCursor?: boolean;
   bracketedPaste?: boolean;
   focusEvents?: boolean;
+  /**
+   * Ask for an event when a key is let go, as games need. Terminals without the
+   * kitty keyboard protocol ignore it. Default false.
+   */
+  keyRelease?: boolean;
   title?: string;
   capabilities?: CapabilityOverrides;
   /** Restore the terminal on SIGINT/SIGTERM/uncaught errors. Default true. */
@@ -121,6 +126,7 @@ export class Terminal {
       hideCursor: options.hideCursor ?? true,
       bracketedPaste: options.bracketedPaste ?? this.capabilities.bracketedPaste,
       focusEvents: options.focusEvents ?? this.capabilities.focusEvents,
+      keyRelease: options.keyRelease ?? false,
       installExitHandlers: options.installExitHandlers ?? true,
       title: options.title,
     };
@@ -190,6 +196,7 @@ export class Terminal {
     if (this.options.mouse && this.capabilities.mouse) setup += ansi.mouseOn;
     if (this.options.bracketedPaste) setup += ansi.bracketedPasteOn;
     if (this.options.focusEvents) setup += ansi.focusOn;
+    if (this.options.keyRelease) setup += ansi.keyReleaseOn;
     if (this.options.title) setup += setTitle(this.options.title);
     // Only a fullscreen app owns the grid, so only a fullscreen app may wipe
     // it. An inline strip or a fixed region is a guest on somebody else's
@@ -232,6 +239,7 @@ export class Terminal {
       teardown = toAnchor() + "\r" + "\n".repeat(this.reserved) + teardown;
       this.reserved = 0;
     }
+    if (this.options.keyRelease) teardown += ansi.keyReleaseOff;
     if (this.options.focusEvents) teardown += ansi.focusOff;
     if (this.options.bracketedPaste) teardown += ansi.bracketedPasteOff;
     if (this.options.mouse) teardown += ansi.mouseOff;
@@ -397,7 +405,7 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
  */
 export function emergencyRestore(output: NodeJS.WriteStream = process.stdout): void {
   output.write(
-    ansi.reset + ansi.focusOff + ansi.bracketedPasteOff + ansi.mouseOff +
+    ansi.reset + ansi.keyReleaseOff + ansi.focusOff + ansi.bracketedPasteOff + ansi.mouseOff +
       ansi.cursorShow + ansi.alternateScreenOff,
   );
   if (process.stdin.isTTY && typeof process.stdin.setRawMode === "function") {
