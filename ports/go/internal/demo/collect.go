@@ -202,6 +202,9 @@ func (c *collector) processes(dt float64) {
 		}
 		c.previous["clockTicks"] = hz
 	}
+	// Grouped from every process, where the table below stops at a limit.
+	memory := []processMemory{}
+	delete(c.sample, "apps")
 	rows := []any{}
 	current := map[string]float64{}
 	entries, err := os.ReadDir("/proc")
@@ -240,21 +243,35 @@ func (c *collector) processes(dt float64) {
 			cmd = name
 		}
 		user := "—"
+		shared := 0.
 		for _, line := range strings.Split(readFile(filepath.Join(base, "status")), "\n") {
-			if strings.HasPrefix(line, "Uid:") {
-				parts := strings.Fields(line)
-				if len(parts) > 1 {
-					user = parts[1]
-				}
-				break
+			parts := strings.Fields(line)
+			if len(parts) < 2 {
+				continue
+			}
+			switch parts[0] {
+			case "Uid:":
+				user = parts[1]
+			case "RssFile:", "RssShmem:":
+				shared += number(parts[1]) * 1024
 			}
 		}
+		memory = append(memory, processMemory{bestName(name, processName(cmd)), cmd, rss, shared})
 		threads += number(f[17])
+		if len(rows) >= 10000 {
+			continue
+		}
 		rows = append(rows, object{"pid": pid, "name": name, "cpu": usage, "mem": rss / math.Max(1, num(obj(c.sample["memory"])["total"])) * 100, "rss": rss, "threads": number(f[17]), "state": f[0], "user": user, "command": cmd})
 		if len(rows) >= 10000 {
 			c.missing = append(c.missing, "process list truncated at 10000")
-			break
 		}
+	}
+	if len(memory) > 0 {
+		apps := []any{}
+		for _, app := range groupApps(memory) {
+			apps = append(apps, object{"name": app.Name, "bytes": app.Bytes, "processes": app.Processes, "largest": app.Largest})
+		}
+		c.sample["apps"] = apps
 	}
 	c.procs = current
 	c.sample["processes"] = rows

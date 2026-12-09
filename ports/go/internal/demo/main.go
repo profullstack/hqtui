@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -36,7 +37,7 @@ func parse(args []string, output io.Writer) (options, error) {
 	f.IntVar(&a.height, "height", 50, "snapshot rows")
 	f.IntVar(&a.ticks, "ticks", 0, "simulation steps before snapshot")
 	f.StringVar(&a.theme, "theme", "dark", "built-in theme")
-	f.StringVar(&a.screen, "screen", "dashboard", "initial screen")
+	f.StringVar(&a.screen, "screen", "dashboard", "initial screen: "+strings.Join(screens, ", "))
 	f.StringVar(&a.format, "format", "text", "text, ansi or html")
 	if err := f.Parse(args); err != nil {
 		return a, err
@@ -89,6 +90,13 @@ func run(args []string) int {
 		}
 	}
 	if a.snapshot {
+		if real {
+			s.readMemory()
+		} else {
+			// Far enough into the script that the still shows something.
+			s.memoryNow = 9
+			s.memory = scenarioTracker(s.memoryNow, .5)
+		}
 		frame := ui.RenderToScreen(a.width, a.height, a.theme, s.render)
 		switch a.format {
 		case "ansi":
@@ -128,24 +136,33 @@ func run(args []string) int {
 		sample  object
 		missing []string
 	}
+	s.memoryStart = time.Now()
+	s.clock = s.memoryStart.UTC().Format("15:04:05")
+	s.readMemory()
 	results := make(chan result, 1)
 	busy := false
 	next := time.Time{}
 	lastFrame := time.Now()
 	app.Render(func(frame ui.RenderArgs) {
+		now := time.Now()
+		s.clock = now.UTC().Format("15:04:05")
+		if !s.paused {
+			// Every frame, not every reading, so the chart scrolls and the bars
+			// glide.
+			s.memoryNow = now.Sub(s.memoryStart).Seconds()
+		}
 		select {
 		case r := <-results:
 			busy = false
 			if !s.paused {
 				s.sample = r.sample
 				s.missing = r.missing
+				s.readMemory()
 			}
 		default:
 		}
-		now := time.Now()
 		s.fps = 1 / math.Max(.001, now.Sub(lastFrame).Seconds())
 		lastFrame = now
-		s.clock = now.UTC().Format("15:04:05")
 		stats := app.Stats()
 		s.renderMs = float64(stats.Render) / float64(time.Millisecond)
 		s.changedCells = stats.ChangedCells
@@ -160,6 +177,7 @@ func run(args []string) int {
 				next = now.Add(time.Duration(a.interval * float64(time.Second)))
 			} else {
 				s.simulate()
+				s.readMemory()
 				next = now.Add(100 * time.Millisecond)
 			}
 		}

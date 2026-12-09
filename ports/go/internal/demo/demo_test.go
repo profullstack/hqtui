@@ -47,7 +47,7 @@ func TestAllScreensThemesAndSizes(t *testing.T) {
 				s.screen = screen
 				s.theme = theme
 				frame := ui.RenderToScreen(120, 40, themeName, s.render)
-				title := []string{"CPU Overview", "Protocols", "Active Sessions", "Connections", "Filesystems", "Buttons & Inputs", "Braille (2×4", "Theme ", "Last Events", "Full-screen churn"}[screen]
+				title := []string{"CPU Overview", "Protocols", "Active Sessions", "Connections", "Filesystems", "Buttons & Inputs", "Braille (2×4", "Theme ", "Last Events", "Full-screen churn", "Apps by memory"}[screen]
 				if !frame.Contains("hqtui") || !frame.Contains(title) {
 					t.Fatal("missing screen header")
 				}
