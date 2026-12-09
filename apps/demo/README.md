@@ -159,6 +159,11 @@ the machine. `system` is what is in use that no process accounts for.
 The idea and the feature set are [ram](https://github.com/cesarferreira/ram) by
 Cesar Ferreira.
 
+### gallery
+Small apps that show off the library, listed by `hqtui-demo gallery` and run by
+name: `desktop` (overlapping windows to drag about) and `graph` (a dependency
+graph on springs).
+
 ### graphics, themes, input, stress
 Braille vs block vs ASCII rendering, all nine themes side by side, a keyboard and
 mouse event visualizer, and a full-screen churn test with live render statistics.
