@@ -3,6 +3,7 @@ const h = @import("hqtui");
 const m = @import("model.zig");
 const view = @import("view.zig");
 const collect = @import("collect.zig");
+const memory = @import("memory.zig");
 
 test {
     _ = @import("tests.zig");
@@ -57,7 +58,7 @@ fn interact(app: *h.App, s: *m.State) void {
     if (s.overlay()) return;
     var buf: [64]u8 = undefined;
     for ([_]usize{ 0, 5 }) |base| {
-        for (0..if (base == 0) @as(usize, 10) else 5) |i| {
+        for (0..if (base == 0) m.screens.len else 5) |i| {
             if (app.pressed(std.fmt.bufPrint(&buf, "tabs{d}:{d}", .{ base, i }) catch continue)) s.screen = base + i;
         }
     }
@@ -97,6 +98,27 @@ const Worker = struct {
 fn now(io: std.Io) f64 {
     return @as(f64, @floatFromInt(std.Io.Timestamp.now(io, .awake).nanoseconds)) / 1e9;
 }
+fn stamp(state: *m.State, io: std.Io) !void {
+    const seconds: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).nanoseconds, 1_000_000_000));
+    _ = try std.fmt.bufPrint(&state.clock, "{d:0>2}:{d:0>2}:{d:0>2}", .{ seconds / 3600 % 24, seconds / 60 % 60, seconds % 60 });
+}
+/// Take a memory reading at `memory_now`: what the collector last saw, or the
+/// script when there is no machine behind the demo.
+fn recordMemory(state: *m.State, io: std.Io) !void {
+    try stamp(state, io);
+    if (!state.real) {
+        var apps: memory.ScenarioApps = undefined;
+        return state.memory.record(state.memory_now, memory.scenario(state.memory_now, &apps), state.clock);
+    }
+    const data = m.get(state.data(), "apps");
+    // Absent when the processes could not be read, which is not the same as
+    // every app having quit.
+    if (data != .array) return;
+    const apps = try state.gpa.alloc(memory.App, data.array.items.len);
+    defer state.gpa.free(apps);
+    for (apps, data.array.items) |*app, v| app.* = .{ .name = m.string(m.get(v, "name")), .bytes = m.num(m.get(v, "bytes")), .processes = @intFromFloat(m.num(m.get(v, "processes"))), .largest = m.num(m.get(v, "largest")) };
+    try state.memory.record(state.memory_now, .{ .total = m.num(m.at(state.data(), "memory.total")), .used = m.num(m.at(state.data(), "memory.used")), .apps = apps }, state.clock);
+}
 pub fn main(init: std.process.Init) !void {
     var args = init.minimal.args.iterate();
     _ = args.skip();
@@ -109,7 +131,7 @@ pub fn main(init: std.process.Init) !void {
     };
     const stdout = std.Io.File.stdout();
     if (o.help) {
-        try stdout.writeStreamingAll(init.io, "hqtui-demo-zig — native read-only reference demo\n--sim | --real  --seed N  --fps 1–120  --interval 0.05–60\n--screen dashboard|traffic|sessions|network|services|components|graphics|themes|input|stress\n--theme dark|dracula|nord|tokyo-night|gruvbox|matrix|monochrome|high-contrast|light\n--snapshot --width 1–500 --height 1–200 --format text|ansi|html --ticks 0–10000\n--help --version\n");
+        try stdout.writeStreamingAll(init.io, "hqtui-demo-zig — native read-only reference demo\n--sim | --real  --seed N  --fps 1–120  --interval 0.05–60\n--screen dashboard|traffic|sessions|network|services|components|graphics|themes|input|stress|memory\n--theme dark|dracula|nord|tokyo-night|gruvbox|matrix|monochrome|high-contrast|light\n--snapshot --width 1–500 --height 1–200 --format text|ansi|html --ticks 0–10000\n--help --version\n");
         return;
     }
     if (o.version) {
@@ -131,6 +153,13 @@ pub fn main(init: std.process.Init) !void {
         for (0..o.ticks) |_| try state.simulate();
     }
     if (o.snapshot) {
+        if (real) {
+            try recordMemory(&state, init.io);
+        } else {
+            // Far enough into the script that the still shows something.
+            state.memory_now = 9;
+            try memory.play(&state.memory, state.memory_now, 0.5);
+        }
         var screen = try h.renderToScreen(init.gpa, o.width, o.height, m.themes[state.theme], h.Body.with(&state, view.render));
         defer screen.deinit();
         const output = if (m.eq(o.format, "ansi")) try screen.ansi() else if (m.eq(o.format, "html")) try h.testing.renderToHtml(screen.allocator(), screen, .{}) else try screen.text();
@@ -144,6 +173,8 @@ pub fn main(init: std.process.Init) !void {
     defer if (thread) |t| t.join();
     var app = try h.App.init(init.gpa, .{ .terminal = .{ .env = .fromEnviron(&init.minimal.environ) }, .theme = m.themes[state.theme], .fps = o.fps, .quit_keys = &.{}, .focus_navigation = false });
     defer app.deinit();
+    var memory_start = now(init.io);
+    try recordMemory(&state, init.io);
     var next: f64 = 0;
     var last_frame = now(init.io);
     while (app.running()) {
@@ -169,12 +200,21 @@ pub fn main(init: std.process.Init) !void {
         };
         if (!app.running()) break;
         interact(&app, &state);
+        if (state.memory_replay) {
+            state.memory_replay = false;
+            memory_start = now(init.io);
+            state.memory_now = 0;
+            state.memory.reset();
+            try recordMemory(&state, init.io);
+        }
         if (thread != null and worker.done.load(.acquire)) {
             thread.?.join();
             thread = null;
             if (!worker.failed and !state.paused) {
                 std.mem.swap(std.json.Parsed(m.Value), &state.parsed, &worker.state.parsed);
                 state.missing = worker.state.missing;
+                state.memory_now = now(init.io) - memory_start;
+                try recordMemory(&state, init.io);
             }
         }
         if (!state.paused and thread == null and now(init.io) >= next) {
@@ -185,6 +225,8 @@ pub fn main(init: std.process.Init) !void {
                 next = now(init.io) + o.interval;
             } else {
                 try state.simulate();
+                state.memory_now = now(init.io) - memory_start;
+                try recordMemory(&state, init.io);
                 next = now(init.io) + 0.1;
             }
         }
@@ -193,8 +235,9 @@ pub fn main(init: std.process.Init) !void {
         const current = now(init.io);
         state.fps = 1 / @max(0.001, current - last_frame);
         last_frame = current;
-        const seconds: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(init.io, .real).nanoseconds, 1_000_000_000));
-        _ = try std.fmt.bufPrint(&state.clock, "{d:0>2}:{d:0>2}:{d:0>2}", .{ seconds / 3600 % 24, seconds / 60 % 60, seconds % 60 });
+        // Every frame, not every reading, so the chart scrolls and the bars glide.
+        if (!state.paused) state.memory_now = now(init.io) - memory_start;
+        try stamp(&state, init.io);
         const stats = try app.draw(h.Body.with(&state, view.render));
         state.render_ms = @as(f64, @floatFromInt(stats.render_ns)) / 1e6;
         state.changed_cells = stats.changed_cells;

@@ -46,7 +46,7 @@ def run(args, kill=False):
                                (b'4', b'Connections'), (b'5', b'Filesystems'),
                                (b'6', b'Buttons & Inputs'), (b'7', b'Braille'),
                                (b'8', b'Theme'), (b'9', b'Last Events'),
-                               (b'0', b'Full-screen churn')]:
+                               (b'0', b'Full-screen churn'), (b'm', b'Apps by memory')]:
             output.clear()
             os.write(master, command)
             wait_for(label)
@@ -94,5 +94,5 @@ run(['--sim'])
 run(['--sim'], kill=True)
 if sys.platform.startswith('linux'):
     run(['--real'])
-print('C++: all ten tabs, overlay, resize, q/SIGTERM and terminal restoration passed.')
+print('C++: all eleven tabs, overlay, resize, q/SIGTERM and terminal restoration passed.')
 faulthandler.cancel_dump_traceback_later()

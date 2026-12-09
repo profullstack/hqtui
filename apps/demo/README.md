@@ -58,7 +58,8 @@ npx --yes @profullstack/hqtui-demo@latest     # Node 22.6+ works too
 --fps <n>          Frame cap (default 30, 15 over SSH)
 --theme <name>     dark, dracula, nord, tokyoNight, gruvbox, matrix,
                    monochrome, highContrast, light
---screen <name>    dashboard, components, graphics, themes, input, stress, world
+--screen <name>    dashboard, components, graphics, themes, input, stress, world,
+                   memory
 --interval <ms>    Metric refresh interval (default 1000)
 -h, --help         Show help
 -v, --version      Show the version
@@ -68,7 +69,7 @@ npx --yes @profullstack/hqtui-demo@latest     # Node 22.6+ works too
 
 | Key | Action |
 |---|---|
-| `1`–`0`, `w` | Switch screens |
+| `1`–`0`, `w`, `m` | Switch screens |
 | `Tab`, `Shift+Tab` | Focus controls; Enter / Space copies a focused summary |
 | `F1` | Help |
 | `F2` | Cycle theme |
@@ -136,6 +137,32 @@ A clickable world map. Hover to see what is under the cursor, click to select a
 country, `z` to zoom to the selection and `r` to go back to the whole globe. The
 country list and the map are two views of one selection, so the arrows move the
 highlight too.
+
+### memory
+Which app is eating your memory, and which one is growing right now. Every process
+of an app is added up, so Chrome's two dozen helpers are one row. Each row shows
+what it did over the last four seconds; one that grows by half a GiB turns amber
+and is logged with the time, and so is the load crossing 85% (high) or 95%
+(critical). The arrows pick an app to inspect, and the cursor stays on that app
+when the ranking changes; `F3` filters the list.
+
+With `--sim` it plays a 45-second script instead (`r` replays it):
+
+```bash
+bunx @profullstack/hqtui-demo@latest --sim --screen memory
+```
+
+Memory an app's processes share is counted once on Linux, not once per process.
+Plain resident size would show a busy postgres holding several times the memory in
+the machine. `system` is what is in use that no process accounts for.
+
+The idea and the feature set are [ram](https://github.com/cesarferreira/ram) by
+Cesar Ferreira.
+
+### gallery
+Small apps that show off the library, listed by `hqtui-demo gallery` and run by
+name: `desktop` (overlapping windows to drag about) and `graph` (a dependency
+graph on springs).
 
 ### graphics, themes, input, stress
 Braille vs block vs ASCII rendering, all nine themes side by side, a keyboard and

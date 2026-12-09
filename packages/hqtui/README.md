@@ -22,6 +22,24 @@ modern desktop app while starting instantly and running fine over SSH.
 
 No ncurses. No browser DOM. No React. No native addon. No network access. Ever.
 
+## Beyond widgets
+
+| | |
+|---|---|
+| `Spring`, `Transition`, `FixedStep` | Motion that you advance by the seconds that passed |
+| `LineFilter`, `fuzzyFilter`, `highlightMatches` | Search as you type, over a million lines if need be |
+| `Keymap` | Named, scoped key bindings, and the help text that comes with them |
+| `ui.markdown(source)` | Markdown, including one still streaming in |
+| `ui.pixels`, `ui.shader`, `ui.image` | Full color, two pixels to a cell |
+| `createSprite`, `Tilemap` | Pixel art, maps and collisions |
+| `ui.slider`, `ui.choices`, `ui.textArea`, `ui.scrollArea` | Form controls, with a pure function from a key to the next state |
+| `keyRelease`, `app.held("w")` | Keys that are down, for games |
+
+```ts
+ui.markdown(answer, { stickToEnd: true });
+ui.shader((x, y, t) => rgb(x * 4, y * 4, 128 + 127 * Math.sin(t)));
+```
+
 ## Install
 
 ```bash

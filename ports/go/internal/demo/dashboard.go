@@ -49,7 +49,7 @@ func bytes(v float64, digits int) string {
 	if unit == 0 {
 		digits = 0
 	}
-	return fmt.Sprintf("%.*f %s", digits, v, units[unit])
+	return toFixed(v, digits) + " " + units[unit]
 }
 func percent(v float64) string { return fmt.Sprintf("%.0f%%", math.Floor(ui.ClampRatio(v)*100+0.5)) }
 func bitRate(v float64) string {

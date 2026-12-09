@@ -48,7 +48,16 @@ export interface FocusEvent {
   focused: boolean;
 }
 
-export type InputEvent = KeyEvent | MouseEvent | PasteEvent | FocusEvent;
+/**
+ * A key came back up. Only terminals that speak the kitty keyboard protocol say
+ * so, and only when the app asked with `keyRelease`.
+ */
+export interface KeyUpEvent {
+  type: "keyup";
+  name: string;
+}
+
+export type InputEvent = KeyEvent | KeyUpEvent | MouseEvent | PasteEvent | FocusEvent;
 
 const SPECIAL: Record<string, string> = {
   "[A": "up", "[B": "down", "[C": "right", "[D": "left",
@@ -85,6 +94,9 @@ function keyEvent(
   parts.push(name);
   return { type: "key", name, ctrl, alt, shift, char, key: parts.join("+"), raw };
 }
+
+/** Keys the kitty protocol numbers rather than names. The rest of its private range is modifiers and media keys. */
+const KITTY_NAMES: Record<number, string> = { 9: "tab", 13: "enter", 27: "escape", 32: "space", 127: "backspace", 57414: "enter" };
 
 /**
  * Feed it chunks, get events. Stateful so a sequence split across two reads
@@ -245,21 +257,30 @@ export class InputParser {
     }
     if (/^\x1b\[<[\d;]*$/.test(data)) return -1;
 
-    // CSI with modifier parameters: ESC [ 1 ; 5 A  → ctrl+up
-    const modded = /^\x1b\[1;(\d+)([A-HPQRS])/.exec(data);
+    const kitty = /^\x1b\[(\d+)(?::\d*)*(?:;(\d*)(?::(\d+))?(?:;([\d:]*))?)?u/.exec(data);
+    if (kitty) {
+      this.decodeKitty(Number(kitty[1]), Number(kitty[2] || 1), kitty[3] === "3", kitty[4] ?? "", kitty[0], events);
+      return kitty[0].length;
+    }
+
+    // CSI with modifier parameters: ESC [ 1 ; 5 A  → ctrl+up. The kitty
+    // protocol appends what happened: ESC [ 1 ; 5 : 3 A  → it was let go.
+    const modded = /^\x1b\[1;(\d+)(?::(\d+))?([A-HPQRS])/.exec(data);
     if (modded) {
       const mods = decodeModifiers(Number(modded[1]));
-      const base = SPECIAL[`[${modded[2]}`] ?? SPECIAL[`O${modded[2]}`];
+      const base = SPECIAL[`[${modded[3]}`] ?? SPECIAL[`O${modded[3]}`];
       if (base) {
-        events.push(keyEvent(base, mods, undefined, modded[0]));
+        if (modded[2] === "3") events.push({ type: "keyup", name: base });
+        else events.push(keyEvent(base, mods, undefined, modded[0]));
         return modded[0].length;
       }
     }
-    const moddedTilde = /^\x1b\[(\d+);(\d+)~/.exec(data);
+    const moddedTilde = /^\x1b\[(\d+);(\d+)(?::(\d+))?~/.exec(data);
     if (moddedTilde) {
       const base = SPECIAL[`[${moddedTilde[1]}~`];
       if (base) {
-        events.push(keyEvent(base, decodeModifiers(Number(moddedTilde[2])), undefined, moddedTilde[0]));
+        if (moddedTilde[3] === "3") events.push({ type: "keyup", name: base });
+        else events.push(keyEvent(base, decodeModifiers(Number(moddedTilde[2])), undefined, moddedTilde[0]));
         return moddedTilde[0].length;
       }
     }
@@ -275,7 +296,7 @@ export class InputParser {
     }
 
     // Possibly-incomplete CSI/SS3 sequence.
-    if (/^\x1b(\[|O)[\d;<]*$/.test(data)) return -1;
+    if (/^\x1b(\[|O)[\d;:<]*$/.test(data)) return -1;
 
     // Alt+key.
     if (data.length >= 2 && data[1] !== "[" && data[1] !== "O") {
@@ -291,6 +312,29 @@ export class InputParser {
 
     events.push(keyEvent("escape", {}, undefined, "\x1b"));
     return 1;
+  }
+
+  /** One key from the kitty protocol: `code` is the key, `text` what it typed. */
+  private decodeKitty(code: number, modifiers: number, released: boolean, text: string, raw: string, events: InputEvent[]): void {
+    const named = KITTY_NAMES[code];
+    // Shift, Ctrl and the rest pressed alone, which no app has a use for.
+    if (!named && ((code >= 57344 && code <= 63743) || code > 0x10ffff)) return;
+    const base = named ?? String.fromCodePoint(code);
+    if (released) {
+      events.push({ type: "keyup", name: base });
+      return;
+    }
+    const mods = decodeModifiers(modifiers);
+    const codes = text.split(":").map(Number).filter((n) => n >= 32 && n <= 0x10ffff && n !== 127);
+    const typed = codes.length > 0 ? String.fromCodePoint(...codes) : undefined;
+    if (named || mods.ctrl || mods.alt) {
+      const char = code === 32 ? " " : !named && !mods.ctrl ? base : undefined;
+      events.push(keyEvent(base, mods, char, raw));
+      return;
+    }
+    // A typed letter looks the way it always has: shift is in the letter itself.
+    const char = typed ?? (mods.shift ? base.toUpperCase() : base);
+    events.push(keyEvent(char, {}, char, raw));
   }
 
   private decodeMouse(code: number, col: number, row: number, pressed: boolean): MouseEvent {

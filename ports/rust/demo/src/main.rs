@@ -3,6 +3,8 @@ mod sensors;
 mod traffic;
 mod components;
 mod dashboard;
+mod memory;
+mod memory_screen;
 mod model;
 mod showcase;
 mod telemetry;
@@ -116,7 +118,7 @@ fn interact(app: &App, s: &mut State) {
         return;
     }
     for base in [0, 5] {
-        for i in 0..if base == 0 { 10 } else { 5 } {
+        for i in 0..if base == 0 { SCREENS.len() } else { 5 } {
             if app.pressed(&format!("tabs{base}:{i}")) {
                 s.screen = base + i
             }
@@ -157,10 +159,23 @@ fn interact(app: &App, s: &mut State) {
         }
     }
 }
+fn clock() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        % 86400;
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds % 3600 / 60,
+        seconds % 60
+    )
+}
 fn run() -> Result<(), String> {
     let o = options(std::env::args().skip(1).collect())?;
     if o.help {
-        println!("hqtui-demo-rust — native read-only reference demo\n--sim | --real  --seed N  --fps 1–120  --interval 0.05–60\n--screen {}\n--theme {}\n--snapshot --width 1–500 --height 1–200 --format text|ansi|html --ticks 0–10000\n--help --version",SCREENS.join("|"),THEMES.join("|"));
+        println!("hqtui-demo-rust — native read-only reference demo\n--sim | --real  --seed N  --fps 1–120  --interval 0.05–60\n--screen {}\n--theme {}\n--snapshot --width 1–500 --height 1–200 --format text|ansi|html --ticks 0–10000\n--help --version\n1-0 or m (memory) jump to a screen · Tab next screen · F1 all keys · q quit",SCREENS.join("|"),THEMES.join("|"));
         return Ok(());
     }
     if o.version {
@@ -173,6 +188,9 @@ fn run() -> Result<(), String> {
         );
     }
     let real = o.real || (!o.sim && !o.snapshot);
+    // Monotonic, because the memory screen interpolates between readings and a
+    // wall clock that steps back would fold its history over itself.
+    let mut memory_start = Instant::now();
     let mut s = State::new(real, o.seed);
     s.screen = o.screen;
     s.theme = o.theme;
@@ -181,6 +199,8 @@ fn run() -> Result<(), String> {
         c.refresh();
         s.sample = c.sample.clone();
         s.missing = c.missing.clone();
+        s.memory.record(0., &c.memory(), &clock());
+        memory_start = Instant::now();
         Some(c)
     } else {
         None
@@ -191,6 +211,10 @@ fn run() -> Result<(), String> {
         }
     }
     if o.snapshot {
+        if !real {
+            s.memory_now = 9.;
+            s.memory = memory::scenario_tracker(s.memory_now, 0.5);
+        }
         let frame = render_to_screen(o.width, o.height, THEMES[s.theme], |ui| {
             view::render(ui, &s)
         });
@@ -215,6 +239,7 @@ fn run() -> Result<(), String> {
     let (tx, rx) = mpsc::channel();
     let mut busy = false;
     let mut next = Instant::now();
+    let mut next_memory = Instant::now();
     let mut last_frame = Instant::now();
     while app.running() {
         for event in app.poll().map_err(|e| e.to_string())? {
@@ -248,7 +273,9 @@ fn run() -> Result<(), String> {
             let c: collect::Collector = c;
             if !s.paused {
                 s.sample = c.sample.clone();
-                s.missing = c.missing.clone()
+                s.missing = c.missing.clone();
+                s.memory_now = memory_start.elapsed().as_secs_f64();
+                s.memory.record(s.memory_now, &c.memory(), &clock());
             }
             source = Some(c);
             busy = false
@@ -268,23 +295,29 @@ fn run() -> Result<(), String> {
                 next = Instant::now() + Duration::from_millis(100)
             }
         }
+        if s.replay {
+            s.replay = false;
+            memory_start = Instant::now();
+            s.memory.reset();
+            s.memory_now = 0.;
+            s.memory.record(0., &memory::scenario(0.), &clock());
+        }
+        // Drawn between samples as well, so the chart scrolls and the bars glide.
+        if !s.paused && Instant::now() >= next_memory {
+            next_memory = Instant::now() + Duration::from_millis(100);
+            s.memory_now = memory_start.elapsed().as_secs_f64();
+            if !real {
+                let snapshot = memory::scenario(s.memory_now);
+                s.memory.record(s.memory_now, &snapshot, &clock());
+            }
+        }
         if app.theme.name != THEMES[s.theme] {
             app.set_theme(THEMES[s.theme]);
         }
         if app.collapse_borders() != s.collapse {
             app.set_collapse_borders(s.collapse);
         }
-        let seconds = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-            % 86400;
-        s.clock = format!(
-            "{:02}:{:02}:{:02}",
-            seconds / 3600,
-            seconds % 3600 / 60,
-            seconds % 60
-        );
+        s.clock = clock();
         let stats = app
             .draw(|f| view::render(&mut f.ui, &s))
             .map_err(|e| e.to_string())?;

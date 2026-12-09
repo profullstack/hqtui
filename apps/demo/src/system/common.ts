@@ -165,6 +165,7 @@ export function baseSample(): SystemSample {
       upPeak: 0,
     },
     processes: [],
+    apps: [],
     temperatures: [],
     sensors: [],
     system: {

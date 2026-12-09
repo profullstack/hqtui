@@ -26,7 +26,10 @@ int hqb_collapse(hqb_scene *scene, int enabled);
 /* text, ansi (full frame), diff (against last rendered frame), hashes (tests).
  */
 const char *hqb_render(hqb_scene *scene, const char *format);
-/* Render a shared deterministic demo body at the scene's size/theme. */
+/* Render a shared deterministic demo body at the scene's size/theme. `screen`
+ * is a name, or for the memory screen a JSON object carrying the readings to
+ * draw: {"screen":"memory","now":9,"trace":[{"time":0,"clock":"12:00:00",
+ * "total":...,"used":...,"apps":[{"name","bytes","processes","largest"}]}]}. */
 const char *hqb_demo_frame(hqb_scene *scene, const char *screen,
                            const char *format);
 /* Optional native terminal transport for custom language applications.
@@ -39,7 +42,7 @@ int hqb_present(hqb_scene *scene);
 const char *hqb_poll(hqb_scene *scene, int timeout_ms);
 int hqb_interrupted(void);
 void hqb_close(hqb_scene *scene);
-/* Shared ten-screen demo executes INSIDE the calling VM, never execs another
+/* Shared eleven-screen demo executes INSIDE the calling VM, never execs another
  * demo. JSON is an array of CLI argument strings; returns the demo exit status.
  * It owns the terminal for the duration and restores signal handlers on exit.
  */

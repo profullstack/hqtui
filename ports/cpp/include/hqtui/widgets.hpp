@@ -821,6 +821,8 @@ struct Column {
   int width = -1, min = 1;
   Color color = 0;
   int align = HQ_LEFT;
+  /// A share of the width left over, instead of `width`. Zero for none.
+  double fr = 0;
 };
 struct TableRow {
   std::vector<std::string> cells;
@@ -895,6 +897,8 @@ void draw_tree(Surface, const Tree &);
 
 struct LogEntry {
   std::string time, level, message, meta;
+  /// Color of the message. Zero means the theme's foreground.
+  Color color = 0;
 };
 /// `scrollbar` reserves the rightmost column, as the reference does when a log
 /// is asked for one. It changes where the meta field lands, so it is a

@@ -162,6 +162,61 @@ static void history(Json &j, double value) {
     a.erase(a.begin());
   a.emplace_back(value);
 }
+#if defined(__linux__)
+/// Every process holding memory, grouped into apps. Read from /proc rather
+/// than the process table above, whose names cannot hold a space and whose
+/// output is bounded: the app holding the most memory is often doing nothing.
+static Json::Array read_apps(const std::atomic<bool> *cancel) {
+  std::vector<ProcessMemory> processes;
+  std::error_code ec;
+  for (auto &entry : std::filesystem::directory_iterator("/proc", ec)) {
+    if (cancel && cancel->load())
+      break;
+    auto pid = entry.path().filename().string();
+    if (pid.find_first_not_of("0123456789") != pid.npos)
+      continue;
+    ProcessMemory p;
+    std::string comm;
+    for (auto &line : lines(read_file(entry.path().string() + "/status"))) {
+      auto colon = line.find(':');
+      auto key = line.substr(0, colon);
+      if (key == "Name")
+        comm = trim(line.substr(colon + 1));
+      else if (key == "VmRSS")
+        p.rss = numeric(line.substr(colon + 1)) * 1024;
+      else if (key == "RssFile" || key == "RssShmem")
+        // Pages other processes may be holding too.
+        p.shared += numeric(line.substr(colon + 1)) * 1024;
+    }
+    if (!(p.rss > 0))
+      continue;
+    p.command = read_file(entry.path().string() + "/cmdline", 4096);
+    std::replace(p.command.begin(), p.command.end(), '\0', ' ');
+    auto argv = words(p.command);
+    if (argv.empty())
+      p.name = comm;
+    else {
+      // argv[0] is not truncated, so it wins unless it was cut at a space,
+      // which shows as the kernel's own name carrying on where it stops.
+      p.name = argv[0][0] == '['
+                   ? argv[0]
+                   : argv[0].substr(argv[0].find_last_of('/') + 1);
+      if (p.name.empty())
+        p.name = argv[0];
+      if (comm.size() > p.name.size() && comm.rfind(p.name, 0) == 0)
+        p.name = comm;
+    }
+    processes.push_back(std::move(p));
+  }
+  Json::Array apps;
+  for (auto &app : group_apps(processes))
+    apps.push_back(Json::Object{{"name", app.name},
+                                {"bytes", app.bytes},
+                                {"processes", app.processes},
+                                {"largest", app.largest}});
+  return apps;
+}
+#endif
 Collector::Collector(const Json &shape) : data(clear(shape)) {
   data["telemetry"]["http"] = Json();
   data["telemetry"]["power"] = Json();
@@ -417,6 +472,7 @@ void Collector::refresh(const std::atomic<bool> *cancel) {
                                      {"command", cmd}});
   }
   data["processes"] = processes;
+  data["apps"] = read_apps(cancel);
   system["processCount"] = int(processes.size());
   system["threadCount"] = threads;
   telemetry["states"] = Json::Object{{"total", int(processes.size())},

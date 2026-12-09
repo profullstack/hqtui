@@ -23,6 +23,7 @@ export interface ProcessSample {
   state: string;
 }
 
+import type { AppMemory } from "./memory.ts";
 import { type Telemetry, emptyTelemetry } from "./system/telemetry.ts";
 import { updateTelemetry } from "./system/simulated-telemetry.ts";
 
@@ -79,6 +80,8 @@ export interface SystemSample {
     upPeak: number;
   };
   processes: ProcessSample[];
+  /** Every process, not just the ones `processes` lists, grouped into apps. */
+  apps: AppMemory[];
   temperatures: { label: string; value: number; max: number }[];
   sensors: { label: string; value: string }[];
   system: {
@@ -201,6 +204,7 @@ export class SystemSimulation {
         downPeak: 0, upPeak: 0,
       },
       processes: [],
+      apps: [],
       temperatures: [],
       sensors: [],
       system: {

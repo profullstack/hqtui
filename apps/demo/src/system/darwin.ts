@@ -1,5 +1,6 @@
 import os from "node:os";
 import type { Collector, SystemSample } from "./types.ts";
+import { groupApps } from "../memory.ts";
 import {
   baseSample, loadAverage, primaryInterface, bestName, processName, processNames, push, ratePerSecond, sh,
 } from "./common.ts";
@@ -148,6 +149,17 @@ export class DarwinCollector implements Collector {
     // accounting name, which is what a process table wants.
     const names = await processNames(["-Ao", "pid,ucomm"]);
     const rows = text.trim().split("\n").slice(1);
+    // Grouped from every row: the table below keeps the busiest, and the app
+    // holding the most memory is often doing nothing at all.
+    this.sample.apps = groupApps(rows.map((line) => {
+      const parts = line.trim().split(/\s+/);
+      const command = parts.slice(6).join(" ");
+      return {
+        name: bestName(names.get(Number(parts[0])), processName(command)),
+        command,
+        rss: (Number(parts[3]) || 0) * 1024,
+      };
+    }));
     this.sample.processes = rows.slice(0, 59).map((line) => {
       const parts = line.trim().split(/\s+/);
       const command = parts.slice(6).join(" ");

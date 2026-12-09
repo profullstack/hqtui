@@ -11,25 +11,29 @@ pub fn render<'a>(ui: &mut Container<'a>, s: &'a State) {
             TabsOptions::new(
                 SCREENS
                     .iter()
-                    .enumerate()
-                    .map(|(i, name)| format!("{} {name}", (i + 1) % 10))
+                    .zip(SCREEN_KEYS)
+                    .map(|(name, key)| format!("{key} {name}"))
                     .collect::<Vec<_>>(),
                 s.screen,
             ),
             "tabs0",
         );
-        r.styled_text(
-            &format!(
-                "{}  {}  {:.0}fps  {} ",
-                if s.paused { "paused" } else { "live" },
-                if s.real { "real" } else { "simulated" },
-                s.fps,
-                s.clock
-            ),
-            TextStyle::new()
-                .fg(if s.paused { t.warning } else { t.success })
-                .align(hqtui::unicode::Align::Right),
+        let status = format!(
+            "{}  {}  {:.0}fps  {} ",
+            if s.paused { "paused" } else { "live" },
+            if s.real { "real" } else { "simulated" },
+            s.fps,
+            s.clock
         );
+        // Sized to fit, so every column it does not need shows another tab.
+        r.sized(status.len(), move |c| {
+            c.styled_text(
+                &status,
+                TextStyle::new()
+                    .fg(if s.paused { t.warning } else { t.success })
+                    .align(hqtui::unicode::Align::Right),
+            );
+        });
     });
     ui.spacer(1);
     ui.column(
@@ -75,35 +79,45 @@ pub fn render<'a>(ui: &mut Container<'a>, s: &'a State) {
                 crate::showcase::stress(body, s);
                 return;
             }
+            MEMORY => {
+                crate::memory_screen::render(body, s);
+                return;
+            }
             _ => {}
         },
     );
     ui.spacer(1);
+    let mut items = vec![
+        StatusItem::new("Help").key("F1"),
+        StatusItem::new(format!("Theme ({})", ui.theme().name)).key("F2"),
+        StatusItem {
+            key: Some("F3".into()),
+            label: if s.filtering {
+                format!("Filter: {}_", s.filter)
+            } else {
+                "Filter".into()
+            },
+            active: s.filtering,
+            ..Default::default()
+        },
+        StatusItem {
+            key: Some("c".into()),
+            label: "Collapse".into(),
+            active: s.collapse,
+            ..Default::default()
+        },
+        StatusItem::new(format!("Sort: {}", ["cpu", "mem", "pid", "name"][s.sort])).key("F6"),
+    ];
+    if s.screen == MEMORY && !s.real {
+        items.push(StatusItem::new("Replay").key("r"));
+    }
+    items.extend([
+        StatusItem::new("Palette").key("^K"),
+        StatusItem::new("Screen").key("Tab"),
+        StatusItem::new("Quit").key("q"),
+    ]);
     ui.status_bar(StatusBarOptions {
-        items: vec![
-            StatusItem::new("Help").key("F1"),
-            StatusItem::new(format!("Theme ({})", ui.theme().name)).key("F2"),
-            StatusItem {
-                key: Some("F3".into()),
-                label: if s.filtering {
-                    format!("Filter: {}_", s.filter)
-                } else {
-                    "Filter".into()
-                },
-                active: s.filtering,
-                ..Default::default()
-            },
-            StatusItem {
-                key: Some("c".into()),
-                label: "Collapse".into(),
-                active: s.collapse,
-                ..Default::default()
-            },
-            StatusItem::new(format!("Sort: {}", ["cpu", "mem", "pid", "name"][s.sort])).key("F6"),
-            StatusItem::new("Palette").key("^K"),
-            StatusItem::new("Screen").key("Tab"),
-            StatusItem::new("Quit").key("q"),
-        ],
+        items,
         right: vec![StatusItem::new(format!(
             "{:.2}ms  {} cells  {}B",
             s.render_ms, s.changed_cells, s.bytes
@@ -111,7 +125,7 @@ pub fn render<'a>(ui: &mut Container<'a>, s: &'a State) {
         ..Default::default()
     });
     if s.help {
-        ui.modal(ModalOptions::new().title("hqtui — Help").message("1–9/0 / Tab: screen\nF2 theme · F3 filter · F6 sort\nc collapse panel borders\nCtrl+K palette · Space pause\nArrows / PgUp / PgDn / Home / End: scroll\nMouse tabs, controls, selection and wheel\ne edits text · Esc finishes\nq / Ctrl+C quit · Any key closes help"));
+        ui.modal(ModalOptions::new().title("hqtui — Help").message("1–9/0, m / Tab: screen; m is memory\nF2 theme · F3 filter · F6 sort\nc collapse panel borders\nCtrl+K palette · Space pause\nArrows / PgUp / PgDn / Home / End: scroll\nMouse tabs, controls, selection and wheel\ne edits text · Esc finishes\nq / Ctrl+C quit · Any key closes help"));
     }
     if s.modal {
         ui.modal(

@@ -1,7 +1,7 @@
 import { FrameBuffer } from "./buffer.ts";
 import { Encoder } from "./diff.ts";
 import { createSurface, Surface } from "./surface.ts";
-import { Container, dispatchHit, type RenderContext, type HitRegion, type OpenContextMenu } from "./ui.ts";
+import { Container, dispatchHit, PointerCapture, type RenderContext, type HitRegion, type OpenContextMenu } from "./ui.ts";
 import { type Theme, type ThemeName, resolveTheme } from "./theme.ts";
 import { detectCapabilities, type Capabilities, type CapabilityOverrides } from "./capabilities.ts";
 import { CONTINUATION, cellText } from "./unicode.ts";
@@ -61,6 +61,8 @@ export interface RenderedScreen {
    * it lands on. `clicks: 2` is a double-click.
    */
   click(x: number, y: number, options?: { button?: "left" | "middle" | "right"; clicks?: number }): boolean;
+  /** Press at one cell, drag to another and let go, exactly as the app would deliver it. */
+  drag(x: number, y: number, toX: number, toY: number): boolean;
   /** Turn the wheel over a cell. `delta` is -1 up, 1 down. */
   scroll(x: number, y: number, delta: number): boolean;
   /** Move the pointer over a cell without pressing. */
@@ -182,6 +184,14 @@ export function renderToScreen(
         scroll: 0,
         clicks: options.clicks ?? 1,
       }),
+    drag: (x, y, toX, toY) => {
+      const pointer = new PointerCapture();
+      const event = { button: "left", scroll: 0, clicks: 1 };
+      const taken = pointer.dispatch(regions, { ...event, action: "press", x, y });
+      pointer.dispatch(regions, { ...event, action: "drag", x: toX, y: toY });
+      pointer.dispatch(regions, { ...event, action: "release", x: toX, y: toY });
+      return taken;
+    },
     scroll: (x, y, delta) => dispatchHit(regions, { action: "scroll", x, y, button: "none", scroll: delta, clicks: 0 }),
     hover: (x, y) => dispatchHit(regions, { action: "move", x, y, button: "none", scroll: 0, clicks: 0 }),
     text: () => buffer.toText(),

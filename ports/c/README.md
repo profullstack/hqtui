@@ -2,7 +2,7 @@
 
 Native C11 core with no third-party runtime dependencies. The C++17 API in
 [`../cpp`](../cpp/) uses this same core. This is **not yet a complete port**:
-the full widget suite, terminal/input layer and ten-screen reference demo are
+the full widget suite, terminal/input layer and eleven-screen reference demo are
 still being implemented. It is deliberately absent from the website's list of
 supported languages. Do not substitute a small sample for `hqtui-demo`.
 

@@ -8,4 +8,5 @@ export { graphicsScreen } from "./graphics.ts";
 export { themesScreen } from "./themes.ts";
 export { inputScreen } from "./input.ts";
 export { stressScreen } from "./stress.ts";
+export { memoryScreen } from "./memory.ts";
 export { worldScreen } from "./world.ts";

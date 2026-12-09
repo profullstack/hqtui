@@ -1,4 +1,5 @@
 //! Native read-only sampling. No shell, no other language runtime, no probes.
+use crate::memory::{group_apps, AppMemory, MemorySnapshot, ProcessMemory};
 use crate::model::{array, n, push, sample, text};
 use serde_json::{json, Value};
 use std::{
@@ -91,9 +92,43 @@ pub fn rate(current: f64, previous: Option<f64>, dt: f64) -> f64 {
         0.
     }
 }
+/// How much of a process's resident memory is file pages and shared memory,
+/// which other processes may be holding too. Reads `/proc/<pid>/status`.
+fn shared_memory(status: &str) -> f64 {
+    let field = |name: &str| {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.split_whitespace().next())
+            .map_or(0., number)
+    };
+    (field("RssFile:") + field("RssShmem:")) * 1024.
+}
+/// What argv[0] calls the process.
+fn process_name(args: &str) -> &str {
+    let argv0 = args.split_whitespace().next().unwrap_or("");
+    if argv0.starts_with('[') {
+        return argv0;
+    }
+    argv0
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(argv0)
+}
+/// The kernel's name keeps spaces but is cut at 15 bytes, and argv[0] is whole
+/// but cut at its first space. So argv[0], unless the kernel's extends it.
+fn best_name<'a>(comm: &'a str, argv0: &'a str) -> &'a str {
+    if argv0.is_empty() || (comm.len() > argv0.len() && comm.starts_with(argv0)) {
+        comm
+    } else {
+        argv0
+    }
+}
 pub struct Collector {
     http: crate::traffic::HttpCollector,
     pub sample: Value,
+    /// Every process, grouped into apps.
+    pub apps: Vec<AppMemory>,
     pub missing: Vec<String>,
     slow_missing: Vec<String>,
     previous: BTreeMap<String, f64>,
@@ -112,6 +147,7 @@ impl Collector {
         Self {
             http: Default::default(),
             sample: s,
+            apps: vec![],
             missing: vec![],
             slow_missing: vec![],
             previous: BTreeMap::new(),
@@ -119,6 +155,14 @@ impl Collector {
             procs: BTreeMap::new(),
             last: None,
             slow: None,
+        }
+    }
+    pub fn memory(&self) -> MemorySnapshot {
+        let m = &self.sample["memory"];
+        MemorySnapshot {
+            total: n(&m["total"]),
+            used: n(&m["used"]),
+            apps: self.apps.clone(),
         }
     }
     fn delta(&mut self, key: &str, v: f64, dt: f64) -> f64 {
@@ -259,6 +303,8 @@ impl Collector {
         });
         let mut current = BTreeMap::new();
         let mut rows = vec![];
+        let mut memory = vec![];
+        let mut truncated = false;
         let mut threads = 0.;
         if let Ok(entries) = std::fs::read_dir("/proc") {
             for entry in entries.flatten() {
@@ -294,20 +340,33 @@ impl Collector {
                 if cmd.is_empty() {
                     cmd = raw[start + 1..end].into()
                 };
-                let user = read(base.join("status"))
+                let status = read(base.join("status"));
+                // Grouped from every process: the one holding the most memory
+                // may be past the end of the list kept below.
+                memory.push(ProcessMemory {
+                    name: best_name(&raw[start + 1..end], process_name(&cmd)).into(),
+                    command: cmd.clone(),
+                    rss,
+                    shared: shared_memory(&status),
+                });
+                threads += number(f[17]);
+                if rows.len() >= 10000 {
+                    truncated = true;
+                    continue;
+                }
+                let user = status
                     .lines()
                     .find(|l| l.starts_with("Uid:"))
                     .and_then(|line| line.split_whitespace().nth(1))
                     .unwrap_or("—")
                     .to_owned();
-                threads += number(f[17]);
                 rows.push(json!({"pid":pid,"name":&raw[start+1..end],"cpu":cpu,"mem":rss/n(&self.sample["memory"]["total"]).max(1.)*100.,"rss":rss,"threads":number(f[17]),"state":f[0],"user":user,"command":cmd}));
-                if rows.len() >= 10000 {
-                    self.missing.push("process list truncated at 10000".into());
-                    break;
-                }
             }
         }
+        if truncated {
+            self.missing.push("process list truncated at 10000".into());
+        }
+        self.apps = group_apps(&memory);
         self.procs = current;
         self.sample["system"]["processCount"] = json!(rows.len());
         self.sample["system"]["threadCount"] = json!(threads);

@@ -1,7 +1,7 @@
 # HQTUI Perl bindings (experimental)
 
 Language-friendly widget APIs over the shared native C/C++ engine. These are
-bindings, not a separately implemented renderer. The ten-screen demo runs inside
+bindings, not a separately implemented renderer. The eleven-screen demo runs inside
 the Perl runtime; it does not launch the C++ executable.
 
 ```sh

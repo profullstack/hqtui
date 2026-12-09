@@ -1,7 +1,7 @@
 # HQTUI for Nim
 
 Nim 2.2.4+ bindings to the shared C/C++ engine, with no Nim package dependencies.
-Build custom widget trees in Nim or run the full ten-screen dashboard in the same
+Build custom widget trees in Nim or run the full eleven-screen dashboard in the same
 process. Linux and macOS are supported; live metrics require Linux.
 
 ## Install
@@ -75,7 +75,7 @@ one thread and do not clone its native state.
 
 `render` supports `text`, `ansi` and `diff`; `resize` changes dimensions and
 `collapse` joins adjacent panel borders. `demoFrame` provides deterministic
-sample bodies. `demo` forwards CLI arguments to the shared ten-screen demo.
+sample bodies. `demo` forwards CLI arguments to the shared eleven-screen demo.
 
 For interactive applications, use `scene.withTerminal:` with `present`, `poll`
 and `interrupted()`, as in [hello.nim](examples/hello.nim). Terminal cleanup runs
@@ -91,7 +91,7 @@ TypeScript API independently: modal content uses protocol fields rather than
 arbitrary nested widgets, and input is not a high-level event/callback API.
 
 `nimble test` runs the API suite and replays the `demo-parity` conformance
-group (240 TypeScript reference frames). The shared binding runner checks the
+and `demo-memory` groups (268 TypeScript reference frames). The shared binding runner checks the
 same frames across Ruby, PHP, Perl and Nim, plus interactive behaviour:
 
 ```sh
@@ -102,8 +102,8 @@ HQTUI_BINDING_COMMANDS="{\"nim\":[\"sh\",\"$PWD/ports/nim/tests/run.sh\"]}" \
 ports/nim/build/widgets
 ```
 
-On macOS use `.dylib`. The shared runner checks 240 exact TypeScript reference
-frames, six custom frames, all ten interactive tabs, resizing, quit/SIGTERM
+On macOS use `.dylib`. The shared runner checks 268 exact TypeScript reference
+frames, six custom frames, all eleven interactive tabs, resizing, quit/SIGTERM
 terminal restoration, and Linux live and injected collector data. The Nim API
 suite also checks UTF-8, diff output, failed updates, errors and move ownership.
 CI builds the examples and runs acceptance on Linux and macOS.

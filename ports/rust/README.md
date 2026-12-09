@@ -100,7 +100,7 @@ Run the examples to see it working:
 
 ```bash
 cargo run --example hello        # the smallest app
-cargo run --example dashboard    # full native ten-screen hqtui-demo
+cargo run --example dashboard    # full native eleven-screen hqtui-demo
 cargo run --example dashboard -- --sim  # generated sample telemetry
 cargo run --example dashboard-mini     # the small library example
 cargo run --example screenshot   # renders to stdout, no TTY needed
@@ -114,7 +114,7 @@ checkout, mise users can run:
 (cd hqtui/ports/rust && mise exec rust@1.97.1 -- cargo run --example dashboard)
 ```
 
-Use `1`–`9` / `0` or Tab for screens, F2 for themes, F3 for the process filter,
+Use `1`–`9` / `0`, `m` (memory) or Tab for screens, F2 for themes, F3 for the process filter,
 F6 for sorting, Ctrl+K for the palette, Space to pause, and q to quit.
 For a deterministic, non-interactive preview:
 
@@ -138,6 +138,53 @@ assert!(screen.contains("72%"));
 `.cell(x, y)` for structural assertions, and `.regions` so a test can prove a
 widget is actually reachable by a click.
 
+## Kit
+
+What an app needs once it is past its first screen. All of it is state you own
+and functions you call.
+
+| | |
+|---|---|
+| `motion` | `Spring`, `Transition`, `Easing`, and `FixedStep` for a game's clock |
+| `filter` | `find_match`, `highlight_matches`, `fuzzy_filter`, and `LineFilter` for a million lines |
+| `keymap` | `Keymap`: named bindings, scopes, and the help text for free |
+| `markdown` | `markdown_lines`, for documents and for messages still arriving |
+| `graphics` | `PixelCanvas`, shaders, sprites and tilemaps: two full-color pixels to a cell |
+| `widgets` | slider, choices, text area, scroll area |
+
+```rust
+use hqtui::prelude::*;
+
+let mut app = App::new()?;
+let mut volume = 40.0;
+let mut note = TextEditState::default();
+
+while app.running() {
+    for event in app.poll()? {
+        if let InputEvent::Key(key) = event {
+            match app.focused() {
+                Some("volume") => volume = slider_key(volume, &key, &SliderRange::default()).unwrap_or(volume),
+                Some("note") => note = edit_text_area(&note, &key, 37).unwrap_or(note),
+                _ => {}
+            }
+        }
+    }
+    // A click or a drag, reported like any other.
+    let slider = SliderOptions::new(volume).label("vol");
+    volume = app.slider_value("volume", &slider).unwrap_or(volume);
+
+    app.draw(|f| {
+        f.ui.slider(SliderOptions::new(volume).label("vol"), "volume");
+        f.ui.text_area(TextAreaOptions::from(&note), "note");
+        f.ui.markdown("# Hello\n\n- **any** _document_", ScrollAreaOptions::default(), "");
+        f.ui.shader(|p| Color::rgb((p.x * 4.0) as u8, (p.y * 8.0) as u8, 120));
+    })?;
+}
+```
+
+`ui.choices`, `ui.scroll_area`, `ui.pixels` and `ui.image` complete the set. A
+drag is `app.dragged(id)`, and `app.choice(id, &options)` is what a click chose.
+
 ## How this stays honest
 
 Every port replays a shared corpus of fixtures generated from the TypeScript
@@ -145,7 +192,7 @@ implementation: the same widget arguments must produce the same cells, the same
 colors and the same escape bytes.
 
 ```bash
-cargo test              # 14 conformance groups, ~9k reference cells
+cargo test              # 15 conformance groups, ~9k reference cells
 ```
 
 That covers colors and all 256 palette quantizations, Unicode widths and

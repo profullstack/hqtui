@@ -132,6 +132,8 @@ static void body(UI &ui, State &s) {
     dashboard(ui, s);
   else if (s.screen < 5)
     telemetry(ui, s);
+  else if (s.screen == memory_index)
+    memory_screen(ui, s);
   else
     showcase(ui, s);
 }
@@ -146,9 +148,11 @@ void render(UI &ui, State &s, bool body_only) {
     r.text(" hqtui.com", t.title, HQ_LEFT, cells(12), HQ_BOLD);
     r.draw([&, t, regions](Surface surface) {
       int x = 0;
-      for (int i = 0; i < 10; i++) {
+      for (int i = 0; i < screen_count; i++) {
+        // Digits run out at ten, so the last screen takes a letter.
         std::string label =
-            " " + std::to_string((i + 1) % 10) + " " + screens[i] + " ";
+            " " + (i == memory_index ? "m" : std::to_string((i + 1) % 10)) +
+            " " + screens[i] + " ";
         int w = int(width(label));
         if (x >= surface.rect().width)
           break;
@@ -185,6 +189,8 @@ void render(UI &ui, State &s, bool body_only) {
             {"^K", "Palette"},
             {"Tab", "Screen"},
             {"q", "Quit"}};
+        if (s.screen == memory_index && !s.real)
+          items.insert(items.begin() + 5, {"r", "Replay"});
         for (auto &item : items) {
           text(surface, x, 0, " " + item.first + " ", t.background, HQ_BOLD,
                t.primary);
@@ -220,7 +226,8 @@ static void overlay(Buffer &frame, State &s) {
           .box(box);
   std::vector<std::string> lines;
   if (s.help)
-    lines = {"1–9 / 0 / Tab: change screen",
+    lines = {"1–9 / 0 / m / Tab: change screen; m is memory",
+             "r: replay the memory script (simulated data)",
              "F2: theme · F3: filter · F6: sort",
              "Ctrl+K: command palette · Space: pause",
              "Arrows / PgUp / PgDn / Home / End: scroll",
@@ -234,7 +241,7 @@ static void overlay(Buffer &frame, State &s) {
     lines = {"Filter: " + s.filter + "_", "Enter or Esc to finish"};
   else {
     lines.push_back("> " + s.query + "_");
-    for (int i = 0; i < 10; i++)
+    for (int i = 0; i < screen_count; i++)
       lines.push_back(std::string(i == s.palette_index ? "▸ " : "  ") +
                       screens[i]);
   }
@@ -279,7 +286,9 @@ static bool key(State &s, std::string key) {
         s.screen = s.palette_index;
       s.filtering = s.editing = s.palette = false;
     } else if (s.palette && (key == "up" || key == "down"))
-      s.palette_index = (s.palette_index + (key == "up" ? 9 : 1)) % 10;
+      s.palette_index =
+          (s.palette_index + (key == "up" ? screen_count - 1 : 1)) %
+          screen_count;
     else if (key == "\x7f" || key == "\b") {
       if (!value.empty()) {
         std::size_t i = value.size() - 1;
@@ -321,9 +330,15 @@ static bool key(State &s, std::string key) {
   else if (key == " ")
     s.paused = !s.paused;
   else if (key == "\t")
-    s.screen = (s.screen + 1) % 10;
+    s.screen = (s.screen + 1) % screen_count;
   else if (key == "backtab")
-    s.screen = (s.screen + 9) % 10;
+    s.screen = (s.screen + screen_count - 1) % screen_count;
+  else if (key == "m")
+    s.screen = memory_index;
+  else if (key == "r") {
+    if (s.screen == memory_index && !s.real)
+      s.memory_replay = true;
+  }
   else if (key.size() == 1 && key[0] >= '0' && key[0] <= '9')
     s.screen = (key[0] - '0' + 9) % 10;
   else if ((key == "left" || key == "right") && s.screen == 7)
@@ -479,6 +494,14 @@ public:
     return false;
   }
 };
+/// What the collector last read, as the memory screen takes it.
+static MemorySnapshot live_memory(const State &s) {
+  MemorySnapshot out;
+  out.total = s.data["memory"]["total"].n();
+  out.used = s.data["memory"]["used"].n();
+  out.apps = memory_snapshot(s.data).apps;
+  return out;
+}
 static void simulate(State &s) {
   double time = s.data["time"].n() + .1;
   s.data["time"] = time;
@@ -512,7 +535,7 @@ int hqtui_demo_main(int argc, char **argv) {
             << "hqtui-demo-cpp — native C++ reference demo\n--sim | --real  "
                "--snapshot  --screen "
                "dashboard|traffic|sessions|network|services|components|"
-               "graphics|themes|input|stress\n--theme "
+               "graphics|themes|input|stress|memory\n--theme "
                "dark|dracula|nord|tokyo-night|gruvbox|matrix|monochrome|high-"
                "contrast|light\n--width N --height N --fps 1–120 --interval "
                "0.05–60 --ticks N --format text|ansi\n--version\n";
@@ -536,9 +559,9 @@ int hqtui_demo_main(int argc, char **argv) {
         std::string v = argv[i];
         if (arg == "--screen") {
           int n = 0;
-          for (; n < 10 && v != screens[n]; n++) {
+          for (; n < screen_count && v != screens[n]; n++) {
           }
-          if (n == 10)
+          if (n == screen_count)
             throw std::runtime_error("Unknown screen");
           state.screen = n;
         } else if (arg == "--theme") {
@@ -595,6 +618,14 @@ int hqtui_demo_main(int argc, char **argv) {
       for (int i = 0; i < ticks; i++)
         simulate(state);
     if (snapshot) {
+      // A still of the script is taken where something is happening in it;
+      // a real machine has one reading to show.
+      if (state.real)
+        state.memory.record(0, live_memory(state), state.clock);
+      else {
+        state.memory_now = 9;
+        state.memory = scenario_tracker(state.memory_now);
+      }
       auto t = hq_theme_named(themes[state.theme_index]);
       Buffer frame(w, h);
       frame.clear(t->background, t->foreground);
@@ -619,15 +650,20 @@ int hqtui_demo_main(int argc, char **argv) {
     Encoder encoder;
     Input input;
     bool first = true;
-    auto last = std::chrono::steady_clock::now(), last_sim = last;
+    auto last = std::chrono::steady_clock::now(), last_sim = last,
+         memory_start = last;
+    // The script starts with the first frame; live readings, when they come.
+    state.memory_replay = !state.real;
     while (!interrupted) {
       auto start = std::chrono::steady_clock::now();
+      bool fresh = false;
       if (worker)
-        worker->update(state);
+        fresh = worker->update(state);
       else if (!state.paused &&
                start - last_sim >= std::chrono::milliseconds(100)) {
         simulate(state);
         last_sim = start;
+        fresh = true;
       }
       size = terminal.size();
       if (size.first != frame.width() || size.second != frame.height()) {
@@ -644,6 +680,22 @@ int hqtui_demo_main(int argc, char **argv) {
       char clock[9];
       std::strftime(clock, sizeof clock, "%H:%M:%S", &utc);
       state.clock = clock;
+      // The memory screen keeps its own history: live readings, or a script
+      // of apps growing and shrinking when there is no machine behind them.
+      if (state.memory_replay) {
+        state.memory_replay = false;
+        memory_start = start;
+        state.memory_now = 0;
+        state.memory.reset();
+        fresh = true;
+      } else if (!state.paused)
+        state.memory_now =
+            std::chrono::duration<double>(start - memory_start).count();
+      if (fresh)
+        state.memory.record(state.memory_now,
+                            state.real ? live_memory(state)
+                                       : scenario(state.memory_now),
+                            state.clock);
       state.fps =
           first ? fps
                 : 1 / std::max(

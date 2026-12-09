@@ -7,6 +7,7 @@ use std::rc::Rc;
 use crate::buffer::{Attrs, FrameBuffer, Style};
 use crate::color::Color;
 use crate::layout::{Padding, Rect};
+use crate::richtext::{fit_spans, truncate_spans, Span};
 use crate::theme::Theme;
 use crate::unicode::{fit, graphemes, string_width, truncate, Align, Cell};
 
@@ -463,6 +464,41 @@ impl Surface {
             }
             cx += g.width as isize;
             written += g.width;
+        }
+        written
+    }
+
+    /// Draw styled text at local (x, y), each span over the options' own style.
+    /// Returns columns written.
+    pub fn spans(&self, x: isize, y: isize, line: &[Span], options: &TextOptions) -> usize {
+        let room = (self.width() as isize - x).max(0) as usize;
+        let limit = options.max_width.unwrap_or(room).min(room);
+        if limit == 0 {
+            return 0;
+        }
+        let mut content = line.to_vec();
+        if options.ellipsis != Some(false) {
+            content = truncate_spans(&content, limit);
+        }
+        if let Some(align) = options.align.filter(|align| *align != Align::Left) {
+            content = fit_spans(&content, limit, align);
+        }
+        let base = Style { attrs: options.attrs.or(Some(Attrs::NONE)), ..options.style() };
+        let mut written = 0;
+        for span in &content {
+            let style = span.style.or(base);
+            for g in graphemes(&span.text) {
+                if written + g.width > limit {
+                    return written;
+                }
+                let at = x + written as isize;
+                // Half of a wide character is worse than none of it.
+                let last = self.rect.x + at + g.width as isize;
+                if last <= self.clip.x + self.clip.width as isize {
+                    self.char(at, y, g.value, &style);
+                }
+                written += g.width;
+            }
         }
         written
     }

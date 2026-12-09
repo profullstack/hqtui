@@ -80,11 +80,7 @@ pub fn bytes(p: *P, value: f64, digits: usize) ![]const u8 {
     var v = @max(0, value);
     for ([_][]const u8{ "B", "KiB", "MiB", "GiB", "TiB", "PiB" }, 0..) |unit, i| {
         if (v < 1024 or i == 5) {
-            return switch (if (i == 0) @as(usize, 0) else digits) {
-                0 => p.fmt("{d:.0} {s}", .{ v, unit }),
-                1 => p.fmt("{d:.1} {s}", .{ v, unit }),
-                else => p.fmt("{d:.2} {s}", .{ v, unit }),
-            };
+            return p.fmt("{s} {s}", .{ try @import("memory.zig").fixed(p.ctx.allocator, v, if (i == 0) 0 else digits), unit });
         }
         v /= 1024;
     }

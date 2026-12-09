@@ -794,8 +794,9 @@ void draw_table(Surface s, const Table &o) {
     for (int i = 0; i < std::min(200, int(o.rows.size())); i++)
       if (ci < o.rows[i].cells.size())
         intrinsic = std::max(intrinsic, int(width(o.rows[i].cells[ci])));
-    constraints.push_back(c.width < 0 ? automatic(intrinsic, c.min)
-                                      : cells(c.width, c.min));
+    constraints.push_back(c.fr > 0      ? hqtui::fr(c.fr, c.min)
+                          : c.width < 0 ? automatic(intrinsic, c.min)
+                                        : cells(c.width, c.min));
   }
   std::vector<int> widths(constraints.size());
   hq_solve(bodyw, constraints.data(), constraints.size(), 1, widths.data());
@@ -1304,7 +1305,9 @@ void draw_log(Surface s, const std::vector<LogEntry> &entries, Pane *pane,
     }
     int mw = e.meta.empty() ? 0 : int(width(e.meta)) + 1,
         available = std::max(0, w - x - mw);
-    text(s, x, i, fit(e.message, available), t.foreground);
+    // Cut but not padded, so a colored message leaves the cells after it alone.
+    text(s, x, i, fit(e.message, std::min(available, int(width(e.message)))),
+         e.color ? e.color : t.foreground);
     if (mw && mw < w)
       text(s, w - mw + 1, i, e.meta, t.muted);
   }

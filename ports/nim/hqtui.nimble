@@ -1,8 +1,8 @@
 # Package
 
-version       = "0.13.0"
+version       = "0.14.0"
 author        = "HQTUI contributors"
-description   = "Terminal UI widgets and the ten-screen HQTUI dashboard for Nim, over HQTUI's shared native engine (compiled from source)"
+description   = "Terminal UI widgets and the eleven-screen HQTUI dashboard for Nim, over HQTUI's shared native engine (compiled from source)"
 license       = "MIT"
 srcDir        = "src"
 

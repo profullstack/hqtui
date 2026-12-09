@@ -577,12 +577,29 @@ const char *hqb_demo_frame(hqb_scene *s, const char *screen,
           throw std::runtime_error("closed scene or missing screen");
         demo::State state;
         state.data = Json::parse(demo::sample_json);
-        int i = 0;
-        for (; i < 10 && std::string(screen) != demo::screens[i]; i++) {
+        // A screen's name, or an object naming it along with the history it
+        // is drawn from: {"screen":"memory","now":9,"trace":[...]}.
+        std::string name = screen;
+        Json document;
+        if (!name.empty() && name[0] == '{') {
+          document = parse(screen, name.size());
+          name = document["screen"].s("");
         }
-        if (i == 10)
+        int i = 0;
+        for (; i < demo::screen_count && name != demo::screens[i]; i++) {
+        }
+        if (i == demo::screen_count)
           throw std::runtime_error("unknown demo screen");
         state.screen = i;
+        if (i == demo::memory_index) {
+          state.memory_now = document["now"].n(9);
+          if (document["trace"].null())
+            state.memory = demo::scenario_tracker(
+                std::clamp(state.memory_now, 0., 3600.));
+          else
+            demo::record_trace(state.memory, document["trace"],
+                               state.memory_now);
+        }
         for (int t = 0; t < 9; t++)
           if (std::string(s->theme->name) == demo::themes[t])
             state.theme_index = t;

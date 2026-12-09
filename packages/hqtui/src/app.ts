@@ -6,10 +6,10 @@ import type { Capabilities } from "./capabilities.ts";
 import { type Theme, type ThemeName, resolveTheme, themes } from "./theme.ts";
 import { Surface, createSurface } from "./surface.ts";
 import {
-  Container, countClicks, dispatchHit,
+  Container, countClicks, PointerCapture,
   type RenderContext, type HitRegion, type FocusRegistration, type OverlayOptions, type OpenContextMenu,
 } from "./ui.ts";
-import type { InputEvent, KeyEvent, MouseEvent, PasteEvent, FocusEvent } from "./input.ts";
+import type { InputEvent, KeyEvent, KeyUpEvent, MouseEvent, PasteEvent, FocusEvent } from "./input.ts";
 import { matchKey } from "./input.ts";
 import { clipboardSequence } from "./markdown.ts";
 import { truncate, stringWidth } from "./unicode.ts";
@@ -76,6 +76,7 @@ export interface FrameStats {
 
 type EventMap = {
   key: KeyEvent;
+  keyup: KeyUpEvent;
   mouse: MouseEvent;
   paste: PasteEvent;
   focus: FocusEvent;
@@ -406,7 +407,40 @@ export class App {
     this.stop();
   }
 
+  /** Keys down now: when they last repeated, and until when to believe it. */
+  private down = new Map<string, number>();
+  private hearsRelease = false;
+
+  /**
+   * Is this key down? Needs `keyRelease` to be exact. In a terminal that cannot
+   * say when a key comes up it is guessed from the key repeating, so it reads
+   * as held for a moment after it is let go.
+   */
+  held(name: string): boolean {
+    const until = this.down.get(name.toLowerCase());
+    return until !== undefined && (this.hearsRelease || Date.now() < until);
+  }
+
+  private trackHeld(event: KeyEvent): void {
+    const name = event.name.toLowerCase();
+    const now = Date.now();
+    // Terminals wait about half a second before the first repeat and a few
+    // hundredths between the rest.
+    const repeating = (this.down.get(name) ?? 0) > now;
+    this.down.set(name, now + (repeating ? 150 : 600));
+  }
+
   private handleInput(event: InputEvent): void {
+    if (event.type === "keyup") {
+      this.hearsRelease = true;
+      this.down.delete(event.name.toLowerCase());
+      this.emit("keyup", event);
+      this.dirty = true;
+      return;
+    }
+    if (event.type === "key") this.trackHeld(event);
+    // Letting go of a key in another window is never reported here.
+    if (event.type === "focus" && !event.focused) this.down.clear();
     if (event.type === "key") {
       const quitKeys = this.options.quitKeys ?? ["ctrl+c", "q"];
       if (quitKeys.some((k) => matchKey(event, k))) {
@@ -473,9 +507,11 @@ export class App {
     return { ...event, clicks };
   }
 
+  private pointer = new PointerCapture();
+
   private dispatchMouse(event: MouseEvent): void {
     if (event.action === "press" && !this.modal) this.focusEngaged = false;
-    if (dispatchHit(this.hits, event)) this.dirty = true;
+    if (this.pointer.dispatch(this.hits, event)) this.dirty = true;
   }
 
   /** Build one frame and push the difference to the terminal. */

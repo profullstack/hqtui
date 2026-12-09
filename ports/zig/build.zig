@@ -36,8 +36,8 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(demo);
     const run_demo = b.addRunArtifact(demo);
     if (b.args) |args| run_demo.addArgs(args);
-    b.step("run-demo", "Run the native ten-screen reference demo").dependOn(&run_demo.step);
-    b.step("run-dashboard", "Run the native ten-screen reference demo").dependOn(&run_demo.step);
+    b.step("run-demo", "Run the native eleven-screen reference demo").dependOn(&run_demo.step);
+    b.step("run-dashboard", "Run the native eleven-screen reference demo").dependOn(&run_demo.step);
     const demo_tests = b.addTest(.{ .root_module = demo.root_module });
     demo_tests.root_module.addImport("build_options", fixture_options);
     const run_demo_tests = b.addRunArtifact(demo_tests);
