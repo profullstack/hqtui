@@ -5,6 +5,7 @@
 pub mod calendar;
 pub mod chart;
 pub mod controls;
+pub mod forms;
 pub mod meters;
 pub mod scrollbar;
 pub mod shadow;
@@ -18,6 +19,12 @@ pub use controls::{
     draw_text_input, draw_tooltip, ButtonOptions, ButtonVariant, CheckboxOptions,
     CheckboxVariant, CommandPaletteOptions, ModalButton, ModalOptions, PaletteItem,
     SelectOptions, TabVariant, TabsOptions, TextInputOptions, TooltipOptions,
+};
+pub use forms::{
+    choice_click, choice_key, choices_offset, draw_choices, draw_scroll_area, draw_slider,
+    draw_text_area, edit_text_area, insert_lines, slider_key, slider_value_at, text_area_rows,
+    text_area_width, Choice, ChoiceState, ChoicesOptions, ScrollAreaOptions, SliderOptions,
+    SliderRange, TextAreaOptions,
 };
 pub use meters::{
     clamp_ratio, draw_columns, draw_donut, draw_gauge, draw_graph, draw_heat_bar, draw_meter,

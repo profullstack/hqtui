@@ -10,7 +10,7 @@ import { Attr } from "../buffer.ts";
 import type { Color } from "../color.ts";
 import type { KeyEvent } from "../input.ts";
 import { elevate } from "../theme.ts";
-import { cellText, fit, graphemes, stringWidth, truncate } from "../unicode.ts";
+import { fit, stringWidth, truncate } from "../unicode.ts";
 import { fitSpans, type SpanLine } from "../richtext.ts";
 import { editText, insertText, type TextEditState } from "../text-edit.ts";
 import { drawScrollbar, resolveOffset } from "./table.ts";
@@ -230,6 +230,16 @@ interface AreaRow {
   end: number;
 }
 
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * Characters with their length in the string. `graphemes` drops what cannot be
+ * drawn, so adding up what it returns would lose count of where it is.
+ */
+function* clusters(text: string): Generator<{ length: number; width: number }> {
+  for (const { segment } of segmenter.segment(text)) yield { length: segment.length, width: stringWidth(segment) };
+}
+
 /** The value as rows of at most `width` columns, broken after spaces. */
 export function textAreaRows(value: string, width: number): AreaRow[] {
   const rows: AreaRow[] = [];
@@ -239,9 +249,8 @@ export function textAreaRows(value: string, width: number): AreaRow[] {
     let at = 0;
     let columns = 0;
     let breakAt = -1;
-    for (const g of graphemes(line)) {
-      const length = cellText(g.value).length;
-      if (columns + g.width > width && at > start) {
+    for (const { length, width: w } of clusters(line)) {
+      if (columns + w > width && at > start) {
         const cut = breakAt > start ? breakAt : at;
         rows.push({ start: lineStart + start, end: lineStart + cut });
         start = cut;
@@ -249,7 +258,7 @@ export function textAreaRows(value: string, width: number): AreaRow[] {
         columns = stringWidth(line.slice(cut, at));
       }
       at += length;
-      columns += g.width;
+      columns += w;
       if (/\s/.test(line.slice(at - length, at))) breakAt = at;
     }
     rows.push({ start: lineStart + start, end: lineStart + line.length });
@@ -299,10 +308,10 @@ export function editTextArea(state: TextEditState, event: KeyEvent, width: numbe
       const row = rows[to];
       let columns = 0;
       let index = row.start;
-      for (const g of graphemes(value.slice(row.start, row.end))) {
-        if (columns + g.width > column) break;
-        columns += g.width;
-        index += cellText(g.value).length;
+      for (const { length, width: w } of clusters(value.slice(row.start, row.end))) {
+        if (columns + w > column) break;
+        columns += w;
+        index += length;
       }
       // The end of a wrapped row is the start of the next, so stop one short.
       if (index === row.end && rows[to + 1]?.start === row.end && index > row.start) {
@@ -312,7 +321,8 @@ export function editTextArea(state: TextEditState, event: KeyEvent, width: numbe
       return { value, cursor: index };
     }
   }
-  const start = value.lastIndexOf("\n", cursor - 1) + 1;
+  // A negative start reads as 0, which would find a newline the caret is before.
+  const start = cursor === 0 ? 0 : value.lastIndexOf("\n", cursor - 1) + 1;
   const newline = value.indexOf("\n", cursor);
   const end = newline < 0 ? value.length : newline;
   if (cursor === start && start > 0) {

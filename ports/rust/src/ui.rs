@@ -34,8 +34,10 @@ use std::rc::Rc;
 use crate::buffer::Style;
 use crate::capabilities::Capabilities;
 use crate::color::Color;
-use crate::graphics::BrailleCanvas;
+use crate::graphics::{draw_pixels, draw_shader, BrailleCanvas, PixelCanvas, PixelImage, ShaderPixel};
+use crate::input::{MouseAction, MouseButton, MouseEvent};
 use crate::layout::{stack_with_gaps, Constraint, Direction, Padding, Rect, Size};
+use crate::markdown::markdown_lines;
 use crate::surface::{BorderStyle, BoxOptions, Surface};
 use crate::theme::Theme;
 use crate::unicode::{string_width, wrap, Align};
@@ -51,11 +53,72 @@ pub struct HitRegion {
     pub header_rows: usize,
 }
 
+/// Where a drag is up to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragPhase {
+    Start,
+    Move,
+    End,
+}
+
+/// Turns mouse events into interactions: whichever region is on top under the
+/// pointer, or while the button is held, the one it went down in.
+#[derive(Clone, Debug, Default)]
+pub struct PointerCapture {
+    held: Option<HitRegion>,
+}
+
+impl PointerCapture {
+    pub fn dispatch(&mut self, regions: &[HitRegion], event: &MouseEvent) -> Vec<Interaction> {
+        let local = |hit: &HitRegion| (event.x as isize - hit.rect.x, event.y as isize - hit.rect.y);
+        let drag = |hit: &HitRegion, phase| {
+            let (x, y) = local(hit);
+            Interaction::Dragged { id: hit.id.clone(), x, y, phase }
+        };
+        let phase = match event.action {
+            MouseAction::Drag => DragPhase::Move,
+            MouseAction::Release => DragPhase::End,
+            _ => DragPhase::Start,
+        };
+        if phase != DragPhase::Start {
+            let out = self.held.iter().map(|hit| drag(hit, phase)).collect();
+            if phase == DragPhase::End {
+                self.held = None;
+            }
+            return out;
+        }
+        if event.action == MouseAction::Press {
+            self.held = None;
+        }
+        // Later regions are drawn on top, so hit-test in reverse.
+        let over = |hit: &&HitRegion| hit.rect.contains(event.x as isize, event.y as isize);
+        let Some(hit) = regions.iter().rev().find(over) else { return Vec::new() };
+        let id = hit.id.clone();
+        let (x, y) = local(hit);
+        let (x, y) = (x as usize, y as usize);
+        match event.action {
+            MouseAction::Scroll => vec![Interaction::Scrolled { id, delta: event.scroll }],
+            MouseAction::Move => vec![Interaction::Hovered { id, x, y }],
+            _ => {
+                let mut out = vec![Interaction::Clicked { id, x, y }];
+                if event.button == MouseButton::Left {
+                    self.held = Some(hit.clone());
+                    out.push(drag(hit, DragPhase::Start));
+                }
+                out
+            }
+        }
+    }
+}
+
 /// What a control reported this frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Interaction {
     Clicked { id: String, x: usize, y: usize },
     Scrolled { id: String, delta: i32 },
+    /// The button is held: every move since it went down here, wherever the
+    /// pointer has gone. Relative to the control, so it can be negative.
+    Dragged { id: String, x: isize, y: isize, phase: DragPhase },
     Hovered { id: String, x: usize, y: usize },
     /// Enter or Space on the focused control.
     Activated { id: String },
@@ -66,6 +129,7 @@ impl Interaction {
         match self {
             Interaction::Clicked { id, .. }
             | Interaction::Scrolled { id, .. }
+            | Interaction::Dragged { id, .. }
             | Interaction::Hovered { id, .. }
             | Interaction::Activated { id } => id,
         }
@@ -744,6 +808,43 @@ impl<'a> Container<'a> {
         })
     }
 
+    /// A window onto lines you have wrapped yourself.
+    pub fn scroll_area(&mut self, options: w::ScrollAreaOptions, id: &str) -> &mut Self {
+        let constraint = self.filling();
+        let ctx = self.ctx.clone();
+        let id = id.to_string();
+        self.add(constraint, move |s| {
+            w::draw_scroll_area(&s, &options);
+            if !id.is_empty() {
+                ctx.hit(&id, s.hit_rect(), 0);
+            }
+        })
+    }
+
+    /// Markdown, wrapped to fit. `options` scrolls it, or pins it to its end
+    /// for a message still arriving; its `lines` are replaced.
+    pub fn markdown(
+        &mut self,
+        source: &str,
+        options: w::ScrollAreaOptions,
+        id: &str,
+    ) -> &mut Self {
+        let constraint = self.filling();
+        let ctx = self.ctx.clone();
+        let id = id.to_string();
+        let source = source.to_string();
+        self.add(constraint, move |s| {
+            // A column short of the edge, so a scrollbar never covers the last
+            // letter.
+            let width = s.width().saturating_sub(1).max(1);
+            let lines = markdown_lines(&source, width, &s.theme);
+            w::draw_scroll_area(&s, &w::ScrollAreaOptions { lines, ..options });
+            if !id.is_empty() {
+                ctx.hit(&id, s.hit_rect(), 0);
+            }
+        })
+    }
+
     // ----------------------------------------------------------- metrics
 
     /// `label ████████░░░ 42%`
@@ -910,6 +1011,50 @@ impl<'a> Container<'a> {
         })
     }
 
+    /// `label ━━━●─── 42`. Ask the app where a click or a drag put it with
+    /// [`App::slider_value`](crate::App::slider_value), and feed keys through
+    /// [`slider_key`](w::slider_key).
+    pub fn slider(&mut self, options: w::SliderOptions, id: &str) -> &mut Self {
+        let ctx = self.ctx.clone();
+        let focused = options.focused || ctx.register_focus(id);
+        let constraint = self.leaf(1);
+        let id = id.to_string();
+        self.add(constraint, move |s| {
+            let options = w::SliderOptions { focused, ..options };
+            w::draw_slider(&s, &options);
+            if !options.disabled {
+                ctx.hit(&id, s.hit_rect(), 0);
+            }
+        })
+    }
+
+    /// Radio buttons, or checkboxes when `multiple`. Ask the app what a click
+    /// chose with [`App::choice`](crate::App::choice), and feed keys through
+    /// [`choice_key`](w::choice_key).
+    pub fn choices(&mut self, options: w::ChoicesOptions, id: &str) -> &mut Self {
+        let ctx = self.ctx.clone();
+        let focused = options.focused || ctx.register_focus(id);
+        let constraint = self.leaf(options.items.len());
+        let id = id.to_string();
+        self.add(constraint, move |s| {
+            w::draw_choices(&s, &w::ChoicesOptions { focused, ..options });
+            ctx.hit(&id, s.hit_rect(), 0);
+        })
+    }
+
+    /// Several lines of text with a caret. Feed keys through
+    /// [`edit_text_area`](w::edit_text_area).
+    pub fn text_area(&mut self, options: w::TextAreaOptions, id: &str) -> &mut Self {
+        let ctx = self.ctx.clone();
+        let focused = options.focused || ctx.register_focus(id);
+        let constraint = self.filling();
+        let id = id.to_string();
+        self.add(constraint, move |s| {
+            w::draw_text_area(&s, &w::TextAreaOptions { focused, ..options });
+            ctx.hit(&id, s.hit_rect(), 0);
+        })
+    }
+
     /// Each tab registers its own hit region as `<id>:<index>`, so a click
     /// reports which tab was hit without the caller doing coordinate maths.
     pub fn tabs(&mut self, options: w::TabsOptions, id: &str) -> &mut Self {
@@ -985,6 +1130,39 @@ impl<'a> Container<'a> {
                 }
             }
         })
+    }
+
+    /// Full-color pixels, two to a cell, sized to the region.
+    pub fn pixels(&mut self, fn_: impl FnOnce(&mut PixelCanvas) + 'a) -> &mut Self {
+        let constraint = self.filling();
+        self.add(constraint, move |s| {
+            let mut canvas = PixelCanvas::new(s.width(), s.height() * 2);
+            fn_(&mut canvas);
+            draw_pixels(&s, &canvas, 0, 0);
+        })
+    }
+
+    /// A color for every pixel, from a function of where it is and the seconds
+    /// since the app started.
+    pub fn shader(&mut self, shader: impl FnMut(ShaderPixel) -> Color + 'a) -> &mut Self {
+        let time = self.ctx.elapsed as f64 / 1000.0;
+        self.shader_at(time, shader)
+    }
+
+    /// A shader on a clock you run yourself.
+    pub fn shader_at(
+        &mut self,
+        time: f64,
+        shader: impl FnMut(ShaderPixel) -> Color + 'a,
+    ) -> &mut Self {
+        let constraint = self.filling();
+        self.add(constraint, move |s| draw_shader(&s, time, shader))
+    }
+
+    /// A picture, scaled to fit with its shape kept. Works in any truecolor
+    /// terminal.
+    pub fn image(&mut self, image: &'a PixelImage) -> &mut Self {
+        self.pixels(move |canvas| canvas.image(image))
     }
 
     /// Run `build` only when the condition holds.

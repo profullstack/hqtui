@@ -92,6 +92,15 @@ test("a text area is a text field with more lines", () => {
   assert.deepEqual(insertLines({ value: "[]", cursor: 1 }, "a\r\nb"), { value: "[a\nb]", cursor: 4 });
 });
 
+test("typing before a blank first line goes before it", () => {
+  assert.deepEqual(edit("\nrest", 0, ["x"]), { value: "x\nrest", cursor: 1 });
+});
+
+test("what cannot be drawn still counts as part of the value", () => {
+  const value = "ab\u202ecd efgh";
+  assert.deepEqual(textAreaRows(value, 5).map((r) => value.slice(r.start, r.end)), ["ab\u202ecd ", "efgh"]);
+});
+
 test("up and down move by what is on the screen", () => {
   const value = "hello brave world";
   assert.deepEqual(textAreaRows(value, 10).map((r) => value.slice(r.start, r.end)), ["hello ", "brave ", "world"]);

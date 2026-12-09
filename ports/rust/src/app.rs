@@ -42,12 +42,15 @@ use crate::ansi;
 use crate::buffer::FrameBuffer;
 use crate::capabilities::{Capabilities, ColorDepth};
 use crate::diff::{Encoder, EncoderOptions};
-use crate::input::{match_key, InputEvent, MouseAction};
+use crate::input::{match_key, InputEvent};
 use crate::layout::Direction;
 use crate::surface::Surface;
 use crate::terminal::{Terminal, TerminalOptions, TerminalSize};
 use crate::theme::{resolve_theme, Theme};
-use crate::ui::{Container, Ctx, HitRegion, Interaction, Layout};
+use crate::ui::{Container, Ctx, HitRegion, Interaction, Layout, PointerCapture};
+use crate::widgets::{
+    choice_click, choices_offset, slider_value_at, ChoiceState, ChoicesOptions, SliderOptions,
+};
 
 #[derive(Clone, Debug)]
 pub struct AppOptions {
@@ -133,6 +136,7 @@ pub struct App {
     focus_ids: Vec<String>,
     hits: Vec<HitRegion>,
     interactions: Vec<Interaction>,
+    pointer: PointerCapture,
 }
 
 impl App {
@@ -175,6 +179,7 @@ impl App {
             focus_ids: Vec::new(),
             hits: Vec::new(),
             interactions: Vec::new(),
+            pointer: PointerCapture::default(),
         })
     }
 
@@ -299,27 +304,8 @@ impl App {
     }
 
     fn dispatch_mouse(&mut self, event: &crate::input::MouseEvent) {
-        // Later regions are drawn on top, so hit-test in reverse.
-        for hit in self.hits.iter().rev() {
-            if !hit.rect.contains(event.x as isize, event.y as isize) {
-                continue;
-            }
-            let x = event.x - hit.rect.x as usize;
-            let y = event.y - hit.rect.y as usize;
-            match event.action {
-                MouseAction::Scroll => self
-                    .interactions
-                    .push(Interaction::Scrolled { id: hit.id.clone(), delta: event.scroll }),
-                MouseAction::Press => {
-                    self.interactions.push(Interaction::Clicked { id: hit.id.clone(), x, y })
-                }
-                MouseAction::Move => {
-                    self.interactions.push(Interaction::Hovered { id: hit.id.clone(), x, y })
-                }
-                _ => {}
-            }
-            return;
-        }
+        let interactions = self.pointer.dispatch(&self.hits, event);
+        self.interactions.extend(interactions);
     }
 
     /// Everything the controls reported this frame.
@@ -356,6 +342,34 @@ impl App {
             }
             _ => None,
         })
+    }
+
+    /// Where the pointer is in a control it is being dragged from, relative to
+    /// its top left. The press that starts a drag counts.
+    pub fn dragged(&self, id: &str) -> Option<(isize, isize)> {
+        self.interactions.iter().rev().find_map(|i| match i {
+            Interaction::Dragged { id: hit, x, y, .. } if hit == id => Some((*x, *y)),
+            _ => None,
+        })
+    }
+
+    fn size_of(&self, id: &str) -> Option<(usize, usize)> {
+        let hit = self.hits.iter().find(|h| h.id == id)?;
+        Some((hit.rect.width, hit.rect.height))
+    }
+
+    /// The value a click or a drag gave a slider. Pass the options it was drawn
+    /// with.
+    pub fn slider_value(&self, id: &str, options: &SliderOptions) -> Option<f64> {
+        let (x, _) = self.dragged(id)?;
+        Some(slider_value_at(x, self.size_of(id)?.0, options))
+    }
+
+    /// What a click chose. Pass the options the choices were drawn with.
+    pub fn choice(&self, id: &str, options: &ChoicesOptions) -> Option<ChoiceState> {
+        let row = self.clicked_row(id)?;
+        let offset = choices_offset(self.size_of(id)?.1, options);
+        Some(choice_click(options, offset + row))
     }
 
     /// Build one frame and push the difference to the terminal.

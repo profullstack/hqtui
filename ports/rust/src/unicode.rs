@@ -273,96 +273,113 @@ pub struct Grapheme {
     pub width: usize,
 }
 
-/// Split text into terminal cells. Combining marks, variation selectors and
-/// ZWJ sequences attach to the base character instead of stealing a column.
-pub fn graphemes(text: &str) -> Vec<Grapheme> {
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    while i < text.len() {
-        let cp = match text[i..].chars().next() {
+/// The cell at byte `i`, whose first character is `cp`, and how many bytes it
+/// takes. Those bytes may come to nothing: a character that steers the
+/// terminal, or a mark with nothing to sit on, draws no cell at all.
+fn cluster_at(text: &str, i: usize, cp: char) -> (Option<Grapheme>, usize) {
+    let mut size = cp.len_utf8();
+    let width = char_width(cp as u32);
+
+    // An unsafe codepoint never reaches a cell: it would otherwise be
+    // absorbed into the previous grapheme exactly like a combining mark and
+    // re-emitted verbatim — escape injection. Every unsafe codepoint is
+    // zero-width, so testing the width first means printable text never
+    // pays for this check.
+    if width == 0 && is_unsafe_codepoint(cp as u32) {
+        return (None, size);
+    }
+
+    // A cell paints one column but may hold several codepoints; cap how
+    // many, so no input makes a single cell emit an unbounded run of glyphs.
+    let mut cluster_end: Option<usize> = None;
+    let mut parts = 1usize;
+    loop {
+        if parts >= MAX_CLUSTER_CODEPOINTS {
+            break;
+        }
+        let next = match text[i + size..].chars().next() {
             Some(c) => c,
             None => break,
         };
-        let mut size = cp.len_utf8();
-        let width = char_width(cp as u32);
-
-        // An unsafe codepoint never reaches a cell: it would otherwise be
-        // absorbed into the previous grapheme exactly like a combining mark and
-        // re-emitted verbatim — escape injection. Every unsafe codepoint is
-        // zero-width, so testing the width first means printable text never
-        // pays for this check.
-        if width == 0 && is_unsafe_codepoint(cp as u32) {
-            i += size;
-            continue;
-        }
-
-        // A cell paints one column but may hold several codepoints; cap how
-        // many, so no input makes a single cell emit an unbounded run of glyphs.
-        let mut cluster_end: Option<usize> = None;
-        let mut parts = 1usize;
-        loop {
-            if parts >= MAX_CLUSTER_CODEPOINTS {
-                break;
-            }
-            let next = match text[i + size..].chars().next() {
+        let nsize = next.len_utf8();
+        if next as u32 == ZWJ {
+            let after = match text[i + size + nsize..].chars().next() {
                 Some(c) => c,
                 None => break,
             };
-            let nsize = next.len_utf8();
-            if next as u32 == ZWJ {
-                let after = match text[i + size + nsize..].chars().next() {
-                    Some(c) => c,
-                    None => break,
-                };
-                // ZWJ joins emoji, and nothing else. Joining it to arbitrary
-                // text lets one cell claim a single column while painting
-                // hundreds of them.
-                if !in_ranges(cp as u32, PICTOGRAPHIC) || !in_ranges(after as u32, PICTOGRAPHIC) {
-                    break;
-                }
-                size += nsize + after.len_utf8();
-                cluster_end = Some(i + size);
-                parts += 2;
-                continue;
-            }
-            // Emoji that are one picture but several codepoints: a skin tone
-            // after a person or hand, the second half of a flag, and the tags
-            // that spell a subdivision flag. Each belongs to the cell before it.
-            let (c, n) = (cp as u32, next as u32);
-            if (in_ranges(c, PICTOGRAPHIC) && (is_tone_modifier(n) || is_tag(n)))
-                || (is_regional(c) && is_regional(n) && cluster_end.is_none())
-            {
-                size += nsize;
-                cluster_end = Some(i + size);
-                parts += 1;
-                continue;
-            }
-            if char_width(next as u32) != 0 {
+            // ZWJ joins emoji, and nothing else. Joining it to arbitrary
+            // text lets one cell claim a single column while painting
+            // hundreds of them.
+            if !in_ranges(cp as u32, PICTOGRAPHIC) || !in_ranges(after as u32, PICTOGRAPHIC) {
                 break;
             }
-            // Leave anything unsafe to the outer loop, which drops it.
-            if is_unsafe_codepoint(next as u32) {
-                break;
-            }
+            size += nsize + after.len_utf8();
+            cluster_end = Some(i + size);
+            parts += 2;
+            continue;
+        }
+        // Emoji that are one picture but several codepoints: a skin tone
+        // after a person or hand, the second half of a flag, and the tags
+        // that spell a subdivision flag. Each belongs to the cell before it.
+        let (c, n) = (cp as u32, next as u32);
+        if (in_ranges(c, PICTOGRAPHIC) && (is_tone_modifier(n) || is_tag(n)))
+            || (is_regional(c) && is_regional(n) && cluster_end.is_none())
+        {
             size += nsize;
             cluster_end = Some(i + size);
             parts += 1;
+            continue;
         }
-
-        if width == 0 {
-            // A zero-width base: a combining mark with nothing to combine with,
-            // or a stray ZWJ. It paints no column, so handing it one would walk
-            // the cursor ahead of the screen. Drop it, and anything it absorbed.
-        } else if let Some(end) = cluster_end {
-            // The width comes from the stored cell, the number the buffer uses.
-            let value = intern_cluster(&text[i..end]);
-            out.push(Grapheme { value, width: cell_width(value) });
-        } else {
-            out.push(Grapheme { value: cp as u32, width });
+        if char_width(next as u32) != 0 {
+            break;
         }
-        i += size;
+        // Leave anything unsafe to the outer loop, which drops it.
+        if is_unsafe_codepoint(next as u32) {
+            break;
+        }
+        size += nsize;
+        cluster_end = Some(i + size);
+        parts += 1;
     }
-    out
+
+    if width == 0 {
+        // A zero-width base: a combining mark with nothing to combine with,
+        // or a stray ZWJ. It paints no column, so handing it one would walk
+        // the cursor ahead of the screen. Drop it, and anything it absorbed.
+    } else if let Some(end) = cluster_end {
+        // The width comes from the stored cell, the number the buffer uses.
+        let value = intern_cluster(&text[i..end]);
+        return (Some(Grapheme { value, width: cell_width(value) }), size);
+    } else {
+        return (Some(Grapheme { value: cp as u32, width }), size);
+    }
+    (None, size)
+}
+
+/// Text as `(start, end, cell)` in byte offsets, the bytes that draw nothing
+/// included.
+pub(crate) fn cluster_spans(
+    text: &str,
+) -> impl Iterator<Item = (usize, usize, Option<Grapheme>)> + '_ {
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        let start = i;
+        let cp = text[start..].chars().next()?;
+        let (cell, size) = cluster_at(text, start, cp);
+        i += size;
+        Some((start, i, cell))
+    })
+}
+
+/// Split text into terminal cells. Combining marks, variation selectors and
+/// ZWJ sequences attach to the base character instead of stealing a column.
+pub fn graphemes(text: &str) -> Vec<Grapheme> {
+    cluster_spans(text).filter_map(|(_, _, cell)| cell).collect()
+}
+
+/// What the reference's `\s` matches, which is not quite Unicode's whitespace.
+pub(crate) fn is_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
 }
 
 /// Display width of a string in terminal columns.

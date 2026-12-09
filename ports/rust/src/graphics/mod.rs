@@ -7,6 +7,7 @@ pub mod world;
 pub mod world_data;
 pub mod chart;
 pub mod braille;
+pub mod pixels;
 pub mod plot;
 
 pub use blocks::{
@@ -24,6 +25,10 @@ pub use canvas::{
 };
 pub use chart::{
     domain_of, plot_points, AxisOptions, ChartPlotOptions, ChartSeries, Domain, MarkType, Point,
+};
+pub use pixels::{
+    draw_pixels, draw_shader, overlaps, Body, Hit, PixelCanvas, PixelImage, ShaderPixel, Sprite,
+    Tile, Tilemap,
 };
 pub use plot::{
     bar, blit, donut, gauge, histogram, plot, sparkline, BarOptions, BarStyle, DonutOptions,
