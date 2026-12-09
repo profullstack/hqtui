@@ -124,6 +124,21 @@ export class WindowsCollector implements Collector {
       state: "R",
       command: String(row.ProcessName),
     }));
+
+    // Grouped in PowerShell: the list above is the 40 busiest, and serializing
+    // every process on the machine to add up one column takes seconds.
+    const groups = await powershell(
+      "Get-Process | Group-Object ProcessName | ForEach-Object { $m = $_.Group | Measure-Object WorkingSet64 -Sum -Maximum; " +
+        "[pscustomobject]@{ Name = $_.Name; Count = $_.Count; Bytes = $m.Sum; Largest = $m.Maximum } }",
+    );
+    s.apps = asArray<{ Name: string; Count: number; Bytes: number; Largest: number }>(groups)
+      .map((g) => ({
+        name: String(g.Name),
+        bytes: Number(g.Bytes) || 0,
+        processes: Number(g.Count) || 1,
+        largest: Number(g.Largest) || 0,
+      }))
+      .filter((app) => app.bytes > 0);
   }
 
   current(): SystemSample {

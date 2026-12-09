@@ -62,6 +62,7 @@ const SCREENS = {
   graphics: screens.graphicsScreen,
   input: screens.inputScreen,
   stress: screens.stressScreen,
+  memory: screens.memoryScreen,
 } as const;
 
 // 180 and 90 straddle the dashboard's responsive breakpoints, so both its wide
