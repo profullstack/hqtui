@@ -6,7 +6,7 @@ import type { Capabilities } from "./capabilities.ts";
 import { type Theme, type ThemeName, resolveTheme, themes } from "./theme.ts";
 import { Surface, createSurface } from "./surface.ts";
 import {
-  Container, countClicks, dispatchHit,
+  Container, countClicks, PointerCapture,
   type RenderContext, type HitRegion, type FocusRegistration, type OverlayOptions, type OpenContextMenu,
 } from "./ui.ts";
 import type { InputEvent, KeyEvent, MouseEvent, PasteEvent, FocusEvent } from "./input.ts";
@@ -473,9 +473,11 @@ export class App {
     return { ...event, clicks };
   }
 
+  private pointer = new PointerCapture();
+
   private dispatchMouse(event: MouseEvent): void {
     if (event.action === "press" && !this.modal) this.focusEngaged = false;
-    if (dispatchHit(this.hits, event)) this.dirty = true;
+    if (this.pointer.dispatch(this.hits, event)) this.dirty = true;
   }
 
   /** Build one frame and push the difference to the terminal. */

@@ -19,7 +19,7 @@ export type {
   RenderContext, ContainerOptions, PanelOptions, GridOptions, CellOptions, HitRegion, HitEvent, ScrollHandlers, DataGridHandlers, MarkdownCopy,
   OpenContextMenu, TabsMenuOptions,
 } from "./ui.ts";
-export { dispatchHit, countClicks, DOUBLE_CLICK_MS, tabMenuItems } from "./ui.ts";
+export { dispatchHit, PointerCapture, countClicks, DOUBLE_CLICK_MS, tabMenuItems } from "./ui.ts";
 export {
   drawContextMenu, contextMenuLayout, contextMenuKey, contextMenuStep, MENU_SEPARATOR,
   type ContextMenuItem, type ContextMenuOptions, type ContextMenuLayout, type ContextMenuKeyResult,
@@ -84,6 +84,22 @@ export {
 } from "./emoji.ts";
 export type { EmojiMode, EmojiInfo, EmojiOptions } from "./emoji.ts";
 export { editText, insertText, type TextEditState } from "./text-edit.ts";
+export { markdownLines, markdownSpans } from "./markdown-view.ts";
+export {
+  sliderKey, sliderSnap, sliderValueAt, choiceKey, choiceClick, editTextArea, insertLines, textAreaRows, textAreaWidth,
+  type SliderOptions, type SliderRange, type Choice, type ChoiceState, type ChoiceOptions, type ChoicesOptions,
+  type TextAreaOptions, type ScrollAreaOptions,
+} from "./widgets/forms.ts";
+
+// Finding, moving, and keys
+export {
+  findMatch, highlightMatches, fuzzyMatch, fuzzyFilter, LineFilter, type Match, type FuzzyMatch,
+} from "./filter.ts";
+export {
+  Spring, Transition, FixedStep, lerp, easings,
+  type SpringOptions, type TransitionOptions, type Easing, type EasingName,
+} from "./motion.ts";
+export { Keymap, GLOBAL_SCOPE, type Binding, type HelpEntry } from "./keymap.ts";
 export {
   emojiImage, emojiPng, artProtocol, artSize, queryCellSize, cellSizeFromEnv, kittyImage, itermImage,
 } from "./emoji-art.ts";
@@ -98,6 +114,10 @@ export type { FontStatus, InstallResult } from "./fonts.ts";
 
 // Graphics
 export { BrailleCanvas } from "./graphics/braille.ts";
+export {
+  PixelCanvas, drawPixels, drawShader, createSprite, drawSprite, Tilemap, Hit, overlaps,
+  type PixelImage, type Shader, type Sprite, type Tile, type Body,
+} from "./graphics/pixels.ts";
 export {
   plot, blit, sparkline, bar, gauge, donut, histogram,
   verticalGlyph, horizontalGlyph, shadeGlyph, bestMode,

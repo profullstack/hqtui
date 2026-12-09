@@ -12,6 +12,8 @@ import { stringWidth, wrap } from "./unicode.ts";
 import { isRich, toSpanLines, wrapRich, type RichText } from "./richtext.ts";
 import { BrailleCanvas } from "./graphics/braille.ts";
 import { drawCanvas, type CanvasOptions } from "./graphics/canvas.ts";
+import { PixelCanvas, drawPixels, drawShader, type PixelImage, type Shader } from "./graphics/pixels.ts";
+import { markdownLines } from "./markdown-view.ts";
 import type { CountryOutline } from "./graphics/world.ts";
 import * as W from "./widgets/index.ts";
 import { MarkdownSummary } from "./markdown.ts";
@@ -29,6 +31,12 @@ export interface HitRegion {
   onClick?: (x: number, y: number, button: string, clicks?: number) => void;
   onScroll?: (delta: number) => void;
   onHover?: (x: number, y: number) => void;
+  /**
+   * The left button went down in here and is being dragged. The region keeps
+   * the pointer until it is let go, wherever it goes meanwhile, so `x` and `y`
+   * (relative to the region) can be negative or past its edges.
+   */
+  onDrag?: (x: number, y: number, phase: "start" | "move" | "end") => void;
   /**
    * A right-click inside the region, relative to it. A right press goes to the
    * topmost region under the pointer that has one of these, so a menu on a
@@ -80,13 +88,48 @@ export function dispatchHit(regions: readonly HitRegion[], event: HitEvent): boo
     const r = hit.rect;
     if (!inside(r)) continue;
     // A menu-only region is a layer for right-clicks and nothing else.
-    if (hit.onContextMenu && !hit.onClick && !hit.onScroll && !hit.onHover && !hit.overlay) continue;
+    if (hit.onContextMenu && !hit.onClick && !hit.onScroll && !hit.onHover && !hit.onDrag && !hit.overlay) continue;
     if (event.action === "scroll") hit.onScroll?.(event.scroll);
     else if (event.action === "press") hit.onClick?.(event.x - r.x, event.y - r.y, event.button, event.clicks);
     else if (event.action === "move") hit.onHover?.(event.x - r.x, event.y - r.y);
     return true;
   }
   return false;
+}
+
+/**
+ * `dispatchHit`, plus drags: remembers which region the button went down in and
+ * sends it every move until the button comes up.
+ */
+export class PointerCapture {
+  private held: HitRegion | null = null;
+
+  dispatch(regions: readonly HitRegion[], event: HitEvent): boolean {
+    if (this.held && (event.action === "drag" || event.action === "release")) {
+      const { rect, onDrag } = this.held;
+      const phase = event.action === "drag" ? "move" : "end";
+      if (phase === "end") this.held = null;
+      onDrag?.(event.x - rect.x, event.y - rect.y, phase);
+      return true;
+    }
+    if (event.action !== "press") return dispatchHit(regions, event);
+    this.held = null;
+    const taken = dispatchHit(regions, event);
+    if (event.button !== "left") return taken;
+    // The region that took the press, by the same rule: the topmost one under
+    // it, menus aside.
+    for (let i = regions.length - 1; i >= 0; i--) {
+      const { rect, onDrag, onClick, onScroll, onHover, onContextMenu, overlay } = regions[i];
+      if (event.x < rect.x || event.y < rect.y || event.x >= rect.x + rect.width || event.y >= rect.y + rect.height) continue;
+      if (onContextMenu && !onClick && !onScroll && !onHover && !onDrag && !overlay) continue;
+      if (onDrag) {
+        this.held = regions[i];
+        onDrag(event.x - rect.x, event.y - rect.y, "start");
+      }
+      break;
+    }
+    return taken;
+  }
 }
 
 /** How long two presses on the same cell may be apart and still count as one double-click. */
@@ -864,6 +907,63 @@ export class Container {
     }, this.sizeOf(options, "auto", 1));
   }
 
+  /** `label ━━━●─── 42`, set by a click or a drag. Feed keys through `sliderKey`. */
+  slider(options: W.SliderOptions & ContainerOptions & { onChange?: (value: number) => void }): this {
+    const focus = this.ctx.registerFocus();
+    this.summary?.values([{ label: options.label ?? "Value", value: String(options.value) }]);
+    return this.add((s) => {
+      W.drawSlider(s, { ...options, focused: options.focused ?? focus.focused });
+      const { onChange } = options;
+      if (!onChange || options.disabled) return;
+      this.ctx.hit({
+        rect: s.hitRect(),
+        onDrag: (x, _y, phase) => { if (phase !== "end") onChange(W.sliderValueAt(x, s.width, options)); },
+      });
+    }, this.sizeOfData(options, "auto", "min-max", 1));
+  }
+
+  /** Radio buttons, or checkboxes with `multiple`. Feed keys through `choiceKey`. */
+  choices(options: W.ChoicesOptions & ContainerOptions & { onChange?: (state: W.ChoiceState) => void }): this {
+    const focus = this.ctx.registerFocus();
+    return this.add((s) => {
+      W.drawChoices(s, { ...options, focused: options.focused ?? focus.focused });
+      const { onChange } = options;
+      if (!onChange) return;
+      const offset = W.choicesOffset(s.height, options);
+      this.ctx.hit({
+        rect: s.hitRect(),
+        onClick: (_x, y) => onChange(W.choiceClick(options.state, offset + y, options.items, options)),
+      });
+    }, this.sizeOf(options, "auto", options.items.length));
+  }
+
+  /** Several lines of text with a caret. Feed keys through `editTextArea`. */
+  textArea(options: W.TextAreaOptions & ContainerOptions): this {
+    const focus = this.ctx.registerFocus();
+    return this.add(
+      (s) => W.drawTextArea(s, { ...options, focused: options.focused ?? focus.focused }),
+      this.sizeOf(options, "fill"),
+    );
+  }
+
+  /** Markdown, scrolled by `offset` lines, or pinned to its end with `stickToEnd`. */
+  markdown(source: string, options: Omit<W.ScrollAreaOptions, "lines"> & ContainerOptions & ScrollHandlers = {}): this {
+    this.summary?.add(source);
+    return this.add((s) => {
+      // A column short of the edge, so a scrollbar never covers the last letter.
+      W.drawScrollArea(s, { ...options, lines: markdownLines(source, Math.max(1, s.width - 1), this.theme) });
+      this.attachScroll(s, options);
+    }, this.sizeOf(options, "fill"));
+  }
+
+  /** A window onto lines you have wrapped yourself. */
+  scrollArea(options: W.ScrollAreaOptions & ContainerOptions & ScrollHandlers): this {
+    return this.add((s) => {
+      W.drawScrollArea(s, options);
+      this.attachScroll(s, options);
+    }, this.sizeOf(options, "fill", options.lines.length));
+  }
+
   select(options: W.SelectOptions & ContainerOptions & { onOpen?: () => void }): this {
     const focus = this.ctx.registerFocus(options.onOpen);
     return this.add((s) => {
@@ -1163,6 +1263,32 @@ export class Container {
         onHover: options.onHover ? (x, y) => options.onHover?.(at(x, y)) : undefined,
       });
     }, this.sizeOf(options, "fill"));
+  }
+
+  /** Full-color pixels, two to a cell, sized to the region. */
+  pixels(fn: (canvas: PixelCanvas) => void, options: ContainerOptions = {}): this {
+    return this.add((s) => {
+      const canvas = new PixelCanvas(s.width, s.height * 2);
+      fn(canvas);
+      drawPixels(s, canvas);
+    }, this.sizeOf(options, "fill"));
+  }
+
+  /**
+   * A color for every pixel, from a function of where it is and the seconds
+   * since the app started. It keeps asking for frames, unless the app was
+   * started with `reducedMotion`; pass `time` to run the clock yourself.
+   */
+  shader(shader: Shader, options: ContainerOptions & { time?: number } = {}): this {
+    const still = this.ctx.reducedMotion;
+    if (options.time === undefined && !still) this.ctx.invalidate();
+    const time = options.time ?? (still ? 0 : this.ctx.elapsed / 1000);
+    return this.add((s) => drawShader(s, time, shader), this.sizeOf(options, "fill"));
+  }
+
+  /** A picture, scaled to fit with its shape kept. Works in any truecolor terminal. */
+  image(image: PixelImage, options: ContainerOptions = {}): this {
+    return this.pixels((canvas) => canvas.image(image), options);
   }
 
   /** A Braille pixel canvas sized to the region, blitted when you are done. */
