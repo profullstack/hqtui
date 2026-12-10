@@ -16,17 +16,17 @@
       "name": "@profullstack/hqtui-benchmark",
       "version": "0.1.0",
       "dependencies": {
-        "@profullstack/hqtui": "^0.15.0",
+        "@profullstack/hqtui": "^0.15.1",
       },
     },
     "apps/demo": {
       "name": "@profullstack/hqtui-demo",
-      "version": "0.15.0",
+      "version": "0.15.1",
       "bin": {
         "hqtui-demo": "./bin/hqtui-demo.mjs",
       },
       "dependencies": {
-        "@profullstack/hqtui": "^0.15.0",
+        "@profullstack/hqtui": "^0.15.1",
       },
     },
     "apps/web": {
@@ -35,7 +35,7 @@
       "dependencies": {
         "@base-ui/react": "1.9.0",
         "@profullstack/footer": "latest",
-        "@profullstack/hqtui": "^0.15.0",
+        "@profullstack/hqtui": "^0.15.1",
         "@profullstack/libsql-pg": "^0.1.4",
         "@profullstack/x402-gateway": "^0.20.0",
         "class-variance-authority": "0.7.1",
@@ -61,12 +61,12 @@
       "name": "@profullstack/hqtui-examples",
       "version": "0.1.0",
       "dependencies": {
-        "@profullstack/hqtui": "^0.15.0",
+        "@profullstack/hqtui": "^0.15.1",
       },
     },
     "packages/hqtui": {
       "name": "@profullstack/hqtui",
-      "version": "0.15.0",
+      "version": "0.15.1",
       "bin": {
         "hqtui": "./bin/hqtui.mjs",
       },
@@ -299,7 +299,7 @@
 
     "@profullstack/keys": ["@profullstack/keys@0.1.0", "", {}, "sha512-Vys47LvS5ivhdZu4SYOxh9Le3DEmWhjP0+CtrU45RhXAbY0ZFG/2Dk9V1bIIUGDp8UWMJqctvUD21JrNjfh04w=="],
 
-    "@profullstack/libsql-pg": ["@profullstack/libsql-pg@0.1.4", "", { "dependencies": { "@profullstack/libsql-pg": "^0.1.1", "pg": "^8.13.0" }, "optionalDependencies": { "@libsql/client": "^0.15.0" }, "bin": { "libsql-pg": "bin/libsql-pg.js" } }, "sha512-FB+rGGmM9Ua5ZqcrZQvjhagjDDIXZRj9mTC2wLsluD4MTk7/XcjHbOsHb6uMh5gEzhmH2yZz/yGpKCsMyVLujw=="],
+    "@profullstack/libsql-pg": ["@profullstack/libsql-pg@0.1.4", "", { "dependencies": { "@profullstack/libsql-pg": "^0.1.1", "pg": "^8.13.0" }, "optionalDependencies": { "@libsql/client": "^0.15.1" }, "bin": { "libsql-pg": "bin/libsql-pg.js" } }, "sha512-FB+rGGmM9Ua5ZqcrZQvjhagjDDIXZRj9mTC2wLsluD4MTk7/XcjHbOsHb6uMh5gEzhmH2yZz/yGpKCsMyVLujw=="],
 
     "@profullstack/x402-gateway": ["@profullstack/x402-gateway@0.20.0", "", { "dependencies": { "@profullstack/keys": "^0.1.0" } }, "sha512-gdOAsrxwBw4REZJHSpFR8HnC5lmuqQJGDPV8SAqZX6CQTi4HY7ztwysGcd9dp70EDYugYcHERC5hIrFtAFi1dA=="],
 
