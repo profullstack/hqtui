@@ -40,6 +40,11 @@ hq_color hq_gradient(const hq_color *stops, size_t count, double t);
 int hq_char_width(uint32_t cp);
 size_t hq_text_width_n(const char *text, size_t length);
 size_t hq_text_width(const char *text);
+/* The next character a cell can hold, from `*offset`, which moves past it: its
+ * first byte, how many bytes, and its columns. Text that paints nothing (a
+ * control, a stray combining mark) is skipped. Returns 0 at the end. */
+int hq_next_cluster(const char *text, size_t length, size_t *offset,
+                    size_t *start, size_t *bytes, int *width);
 
 /* create/resize reject negative or excessive dimensions. resize is transactional
  * on allocation failure. Zero dimensions are valid. Each dimension <= 32768,

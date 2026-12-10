@@ -101,7 +101,7 @@ export class FrameBuffer {
       value = 32;
     }
     const i = y * this.width + x;
-    const w = value < 0x300 ? 1 : cellWidth(value);
+    const w = value < 0x300 ? 1 : Math.max(1, cellWidth(value));
     // Overwriting the tail of a wide char to our left would orphan it; blank it.
     if (this.chars[i] === CONTINUATION && x > 0) this.chars[i - 1] = 32;
     this.chars[i] = value;
@@ -125,7 +125,10 @@ export class FrameBuffer {
         return 1;
       }
     }
-    return Math.max(1, w);
+    // Overwriting the lead of a wide char would orphan its tail, and the
+    // next write there would blank this one.
+    if (x + w < this.width && this.chars[i + w] === CONTINUATION) this.chars[i + w] = 32;
+    return w;
   }
 
   /** Write text left to right. Returns the number of columns written. */

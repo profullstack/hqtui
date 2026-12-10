@@ -73,6 +73,10 @@ static int set(hq_buffer *b,int x,int y,uint32_t cp,hq_style s) {
         if(x+1<b->width) { b->chars[i+1]=HQ_CONT; style_at(b,i+1,s); }
         else { b->chars[i]=32; return 1; }
     }
+    /* The lead of whatever was cut short is gone, so its tail is a blank: left
+     * as a continuation, the next write there would blank this cell. */
+    int after=x+hq_max(w,1);
+    if(after<b->width && b->chars[i+(size_t)(after-x)]==HQ_CONT) b->chars[i+(size_t)(after-x)]=32;
     return hq_max(w,1);
 }
 int hq_buffer_set(hq_buffer *b,int x,int y,uint32_t cp,hq_style s) {
