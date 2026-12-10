@@ -1,3 +1,6 @@
+//! Derived from ram, https://github.com/cesarferreira/ram
+//! Copyright (c) 2026 Cesar Ferreira, MIT License: see THIRD_PARTY_NOTICES.md
+//!
 //! Which app is eating the memory, and which is growing right now. The model
 //! alone, ported from apps/demo/src/memory.ts: no drawing and no clock of its
 //! own, so a recorded trace renders the same frame in every port.

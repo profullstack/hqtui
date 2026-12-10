@@ -156,8 +156,8 @@ Memory an app's processes share is counted once on Linux, not once per process.
 Plain resident size would show a busy postgres holding several times the memory in
 the machine. `system` is what is in use that no process accounts for.
 
-The idea and the feature set are [ram](https://github.com/cesarferreira/ram) by
-Cesar Ferreira.
+This screen is derived from [ram](https://github.com/cesarferreira/ram) by Cesar
+Ferreira, used under the MIT License: see THIRD_PARTY_NOTICES.md.
 
 ### gallery
 Sixteen small apps that show off the library, listed by `hqtui-demo gallery` and

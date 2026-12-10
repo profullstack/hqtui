@@ -38,6 +38,7 @@ if(UNIX)
         target_compile_definitions(hqtui_bindings PRIVATE HQTUI_DEMO_VERSION="${PROJECT_VERSION}")
         target_link_libraries(hqtui_bindings PRIVATE hqtui::cpp Threads::Threads)
         set_target_properties(hqtui_bindings PROPERTIES CXX_VISIBILITY_PRESET default VERSION 1.0.0 SOVERSION 1)
+        install(FILES demo/THIRD_PARTY_NOTICES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/hqtui)
         install(TARGETS hqtui_bindings LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
         install(FILES ../bindings/include/hqtui_bindings.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
         if(BUILD_TESTING)
@@ -66,6 +67,7 @@ if(UNIX)
     target_compile_definitions(hqtui-demo-cpp PRIVATE HQTUI_DEMO_VERSION="${PROJECT_VERSION}")
     target_link_libraries(hqtui-demo-cpp PRIVATE hqtui::cpp Threads::Threads)
     install(TARGETS hqtui-demo-cpp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES demo/THIRD_PARTY_NOTICES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/hqtui)
     # The widget gallery behind hqtui.com/widgets. It renders headlessly and
     # exits non-zero on a blank screen, so building and running it is what
     # keeps the published C++ snippets true.

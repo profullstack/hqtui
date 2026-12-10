@@ -1,6 +1,8 @@
+# Derived from ram, https://github.com/cesarferreira/ram
+# Copyright (c) 2026 Cesar Ferreira, MIT License: see THIRD_PARTY_NOTICES.md
 """Which app is eating the memory, and which is growing right now.
 
-The features come from ram by Cesar Ferreira (MIT),
+Derived from ram by Cesar Ferreira (MIT),
 https://github.com/cesarferreira/ram. This is the model alone: it draws nothing
 and has no clock, so a recorded trace gives the same frame as the TypeScript
 reference in apps/demo/src/memory.ts.

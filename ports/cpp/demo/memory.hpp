@@ -1,7 +1,9 @@
+// Derived from ram, https://github.com/cesarferreira/ram
+// Copyright (c) 2026 Cesar Ferreira, MIT License: see THIRD_PARTY_NOTICES.md
 #pragma once
 // Which app is eating the memory, and which is growing right now.
 //
-// The features come from `ram` by Cesar Ferreira (MIT),
+// Derived from ram by Cesar Ferreira (MIT),
 // https://github.com/cesarferreira/ram. This is the model alone, with no
 // drawing and no clock of its own: every time is passed in, so a recorded
 // trace renders the same frame as the TypeScript reference.

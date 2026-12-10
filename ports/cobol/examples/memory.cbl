@@ -1,3 +1,6 @@
+*> Derived from ram, https://github.com/cesarferreira/ram
+*> Copyright (c) 2026 Cesar Ferreira, MIT License: see THIRD_PARTY_NOTICES.md
+*>
 *> Which app is eating the memory. Process records in, screen records out.
 *>
 *>   cobc -x -free examples/memory.cbl -o build/memory

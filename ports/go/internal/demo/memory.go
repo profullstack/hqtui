@@ -1,3 +1,6 @@
+// Derived from ram, https://github.com/cesarferreira/ram
+// Copyright (c) 2026 Cesar Ferreira, MIT License: see THIRD_PARTY_NOTICES.md
+
 package demo
 
 import (
@@ -12,7 +15,7 @@ import (
 // Which app is eating the memory, and which is growing right now. Native
 // counterpart of apps/demo/src/memory.ts.
 //
-// The features come from `ram` by Cesar Ferreira (MIT),
+// Derived from ram by Cesar Ferreira (MIT),
 // https://github.com/cesarferreira/ram. This file is the model alone, with no
 // drawing and no clock of its own: every time is passed in, so a recorded trace
 // renders the same frame in every language the demo is ported to.

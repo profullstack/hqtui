@@ -1,3 +1,5 @@
+// Derived from ram, https://github.com/cesarferreira/ram
+// Copyright (c) 2026 Cesar Ferreira, MIT License: see THIRD_PARTY_NOTICES.md
 #include "model.hpp"
 namespace demo {
 /// Apps with a segment of their own in the stacked bar; the rest are "other".

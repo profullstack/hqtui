@@ -6,7 +6,7 @@
 import std/[json, os, strutils]
 export json
 
-const version* = "0.16.1"
+const version* = "0.16.2"
 
 const
   engine = currentSourcePath().parentDir / "hqtui" / "engine"

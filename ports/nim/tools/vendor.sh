@@ -21,6 +21,8 @@ cp "$ports"/cpp/include/*.hpp "$out/cpp/include/"
 cp "$ports"/cpp/include/hqtui/*.hpp "$out/cpp/include/hqtui/"
 cp "$ports"/cpp/src/*.cpp "$out/cpp/src/"
 cp "$ports"/cpp/demo/*.cpp "$ports"/cpp/demo/*.hpp "$out/cpp/demo/"
+# The demo has third-party code in it, and its licence has to travel with it.
+cp "$ports"/cpp/demo/THIRD_PARTY_NOTICES.md "$out/cpp/demo/"
 cp "$ports"/bindings/include/*.h "$out/bindings/include/"
 cp "$ports"/bindings/src/*.cpp "$out/bindings/src/"
 

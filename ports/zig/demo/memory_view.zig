@@ -1,3 +1,6 @@
+//! Derived from ram, https://github.com/cesarferreira/ram
+//! Copyright (c) 2026 Cesar Ferreira, MIT License: see THIRD_PARTY_NOTICES.md
+//!
 //! The memory screen: which app is eating the memory, and which is growing.
 const r = @import("reference.zig");
 const memory = @import("memory.zig");

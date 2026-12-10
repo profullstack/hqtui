@@ -1,3 +1,6 @@
+// Derived from ram, https://github.com/cesarferreira/ram
+// Copyright (c) 2026 Cesar Ferreira, MIT License: see THIRD_PARTY_NOTICES.md
+
 package demo
 
 // Native counterpart of apps/demo/src/screens/memory.ts; memory_test.go

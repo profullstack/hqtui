@@ -1,3 +1,6 @@
+//! Derived from ram, https://github.com/cesarferreira/ram
+//! Copyright (c) 2026 Cesar Ferreira, MIT License: see THIRD_PARTY_NOTICES.md
+//!
 //! Direct native port of apps/demo/src/screens/memory.ts.
 //! Keep the layout, widget options and formatting aligned with it.
 use crate::{
