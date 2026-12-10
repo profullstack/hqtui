@@ -13,12 +13,11 @@ import { intervalMs } from "./options.ts";
 import { createState, moveSelection, SCREENS, SCREEN_KEYS, type ScreenName } from "./state.ts";
 import { openKillDialog, renderKillDialog } from "./kill-dialog.ts";
 import {
-  componentsScreen, dashboardScreen, graphicsScreen, inputScreen, memoryScreen, networkScreen, servicesScreen,
+  componentsScreen, dashboardScreen, graphicsScreen, inputScreen, networkScreen, servicesScreen,
   sessionsScreen, stressScreen, themesScreen, trafficScreen, worldScreen,
 } from "./screens/index.ts";
 import { PIECES } from "./gallery/index.ts";
 import { findPiece, runGallery } from "./gallery/run.ts";
-import { scenario } from "./memory.ts";
 import { clock, num } from "./format.ts";
 
 interface Options {
@@ -80,14 +79,13 @@ Options:
   --seed <n>         Simulation seed (default 1337)
   --fps <n>          Frame cap (default 30, 15 over SSH)
   --theme <name>     dark, dracula, nord, tokyoNight, gruvbox, matrix, monochrome, highContrast, light
-  --screen <name>    dashboard, components, graphics, themes, input, stress, world,
-                     memory
+  --screen <name>    dashboard, components, graphics, themes, input, stress, world
   --interval <ms>    Metric refresh interval (default 1000)
   -h, --help         Show this help
   -v, --version      Show the version
 
 Keys:
-  1-0/w/m screens     F2 theme   F3 filter   F6 sort   Ctrl+K palette
+  1-0/w screens       F2 theme   F3 filter   F6 sort   Ctrl+K palette
   Tab focus / Enter copy summary
   ↑/↓ select          Space pause            F1 help   q quit
   Enter terminate selected process (SIGTERM; optional Force -9 in dialog)
@@ -106,7 +104,6 @@ const PALETTE_COMMANDS: { label: string; hint: string; run: (state: ReturnType<t
   { label: "Go to Input", hint: "9", run: (s) => { s.screen = "input"; } },
   { label: "Go to Stress Test", hint: "0", run: (s) => { s.screen = "stress"; } },
   { label: "Go to World Map", hint: "w", run: (s) => { s.screen = "world"; } },
-  { label: "Go to Memory", hint: "m", run: (s) => { s.screen = "memory"; } },
   { label: "Sort by CPU", hint: "F6", run: (s) => { s.sort = "cpu"; } },
   { label: "Sort by Memory", hint: "F6", run: (s) => { s.sort = "mem"; } },
   { label: "Pause updates", hint: "Space", run: (s) => { s.paused = !s.paused; } },
@@ -121,21 +118,6 @@ async function main(): Promise<void> {
   const state = createState(collector.current(), collector.source, collector.unavailable, collector.sensorNote ?? "");
   state.screen = SCREENS.includes(options.screen) ? options.screen : "dashboard";
   state.themeIndex = Math.max(0, themeList.findIndex((t) => t.name === options.theme || t === (themes as never)[options.theme]));
-
-  // The memory screen keeps its own history: live readings, or a script of apps
-  // growing and shrinking when there is no machine behind them.
-  const simulated = collector.source.startsWith("simulated");
-  let memoryStart = performance.now();
-  const recordMemory = (): void => {
-    state.memoryNow = (performance.now() - memoryStart) / 1000;
-    const { memory, apps } = state.sample;
-    state.memory.record(
-      state.memoryNow,
-      simulated ? scenario(state.memoryNow) : { total: memory.total, used: memory.used, apps },
-      clock(),
-    );
-  };
-  recordMemory();
 
   const app = await createApp({
     copyMarkdown: true,
@@ -168,7 +150,6 @@ async function main(): Promise<void> {
       .refresh(elapsed)
       .then(() => {
         state.sample = collector.current();
-        if (!simulated) recordMemory();
         state.sensorNote = collector.sensorNote ?? state.sensorNote;
         app.invalidate();
       })
@@ -182,12 +163,6 @@ async function main(): Promise<void> {
   // the demo look alive rather than stepping once a second.
   const animate = setInterval(() => {
     if (state.paused) return;
-    if (simulated) recordMemory();
-    if (state.screen === "memory") {
-      // Drawn between samples as well, so the chart scrolls and the bars glide.
-      state.memoryNow = (performance.now() - memoryStart) / 1000;
-      app.invalidate();
-    }
     if (options.real) return;
     void collector.refresh(0.1);
     state.sample = collector.current();
@@ -262,19 +237,12 @@ async function main(): Promise<void> {
         return;
       }
       case "w": state.screen = "world"; return;
-      case "m": state.screen = "memory"; return;
       case "z":
         // The map is the only screen with somewhere to zoom to.
         if (state.screen === "world") state.worldZoom = !state.worldZoom;
         return;
       case "r":
         if (state.screen === "world") state.worldZoom = false;
-        if (state.screen === "memory" && simulated) {
-          // Replay the script from the top.
-          memoryStart = performance.now();
-          state.memory.reset();
-          recordMemory();
-        }
         return;
       case "f10": app.quit(); return;
       case "ctrl+k":
@@ -343,7 +311,6 @@ async function main(): Promise<void> {
         case "themes": themesScreen(body, state, theme); break;
         case "input": inputScreen(body, state, theme); break;
         case "stress": stressScreen(body, state, theme); break;
-        case "memory": memoryScreen(body, state, theme); break;
         case "world": worldScreen(body, state, theme); break;
         default: dashboardScreen(body, state, theme); break;
       }
@@ -363,7 +330,6 @@ async function main(): Promise<void> {
         { key: "c", label: "Collapse", active: app.collapseBorders, onPress: () => press("c") },
         { key: "F6", label: `Sort: ${state.sort}`, onPress: () => press("f6") },
         ...(state.screen === "dashboard" ? [{ key: "Enter", label: "Kill", onPress: () => openKillDialog(state) }] : []),
-        ...(state.screen === "memory" && simulated ? [{ key: "r", label: "Replay", onPress: () => press("r") }] : []),
         { key: "^K", label: "Palette", onPress: () => press("ctrl+k") },
         { key: "Tab", label: "Focus", onPress: () => app.focusNext() },
         { key: "q", label: "Quit", onPress: () => press("q") },
@@ -377,7 +343,7 @@ async function main(): Promise<void> {
         width: 62,
         height: 20,
         message:
-          "1-0, w or m switch screens; w is the world map, m is memory.\n" +
+          "1-0 or w switch screens; w is the clickable world map.\n" +
           "⧉ MD copies a pane summary. Tab focuses, Enter copies.\n" +
           "F2 cycles themes, F3 filters processes, F6 changes sort.\n" +
           "c collapses adjacent panel borders into shared lines.\n" +

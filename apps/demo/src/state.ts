@@ -1,15 +1,14 @@
 import type { Theme } from "@profullstack/hqtui";
 import type { SystemSample } from "./system/index.ts";
-import { MemoryTracker } from "./memory.ts";
 import type { KillDialog } from "./kill-dialog.ts";
 
 export type ScreenName =
   | "dashboard" | "traffic" | "sessions" | "network" | "services"
-  | "components" | "graphics" | "themes" | "input" | "stress" | "world" | "memory";
+  | "components" | "graphics" | "themes" | "input" | "stress" | "world";
 
 export const SCREENS: ScreenName[] = [
   "dashboard", "traffic", "sessions", "network", "services",
-  "components", "graphics", "themes", "input", "stress", "world", "memory",
+  "components", "graphics", "themes", "input", "stress", "world",
 ];
 
 /** The tabs the components screen starts with, and gets back from "Reopen all". */
@@ -22,7 +21,7 @@ export const DOC_TABS = ["README.md", "main.ts", "notes.txt"];
 export const SCREEN_KEYS: Record<ScreenName, string> = {
   dashboard: "1", traffic: "2", sessions: "3", network: "4", services: "5",
   components: "6", graphics: "7", themes: "8", input: "9", stress: "0",
-  world: "w", memory: "m",
+  world: "w",
 };
 
 export interface DemoState {
@@ -62,11 +61,6 @@ export interface DemoState {
   worldHovered: string;
   /** Whether the world map is framed on the selection rather than the globe. */
   worldZoom: boolean;
-  /** Memory screen: what it has seen, and the time it is drawing. */
-  memory: MemoryTracker;
-  memoryNow: number;
-  /** The app the memory cursor is on, which outlives its row number. */
-  memoryCursor: { name: string; index: number; order: string[] };
   toggle: boolean;
   checkbox: boolean;
   selectOpen: boolean;
@@ -181,9 +175,6 @@ export function createState(
     paletteQuery: "",
     paletteIndex: 0,
     themeIndex: 0,
-    memory: new MemoryTracker(),
-    memoryNow: 0,
-    memoryCursor: { name: "", index: 0, order: [] },
     toggle: true,
     checkbox: true,
     selectOpen: false,
