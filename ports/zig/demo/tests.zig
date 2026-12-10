@@ -7,7 +7,7 @@ const collect = @import("collect.zig");
 const sensors = @import("sensors.zig");
 const traffic = @import("traffic.zig");
 /// FNV-1a over every cell of a row: glyph, colors and attributes.
-fn rowHash(frame: anytype, width: usize, y: usize) u32 {
+pub fn rowHash(frame: anytype, width: usize, y: usize) u32 {
     var hash: u32 = 2166136261;
     for (0..width) |x| {
         const cell = frame.cell(x, y);
@@ -228,7 +228,7 @@ test "all eleven screens, all themes, small and large terminals" {
             var screen = try h.renderToScreen(std.testing.allocator, 120, 40, theme, h.Body.with(&state, view.render));
             defer screen.deinit();
             try std.testing.expect(screen.contains("hqtui"));
-            const title = ([_][]const u8{ "CPU Overview", "Protocols", "Active Sessions", "Connections", "Filesystems", "Buttons & Inputs", "Braille (2×4", "Theme ", "Last Events", "Full-screen churn", "Apps by memory" })[i];
+            const title = ([_][]const u8{ "CPU Overview", "Protocols", "Active Sessions", "Connections", "Filesystems", "Buttons & Inputs", "Braille (2×4", "Theme ", "Last Events", "Full-screen churn", "Noticed" })[i];
             try std.testing.expect(screen.contains(title));
         }
         for ([_][2]usize{ .{ 1, 1 }, .{ 20, 5 }, .{ 40, 12 }, .{ 80, 24 }, .{ 160, 55 } }) |size| {

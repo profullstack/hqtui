@@ -75,12 +75,33 @@ pub fn scalar(p: *P, v: V) ![]const u8 {
 pub fn pct(p: *P, v: f64) ![]const u8 {
     return p.fmt("{d:.0}%", .{@floor(std.math.clamp(v, 0, 1) * 100 + 0.5)});
 }
+/// A number that is not negative with so many decimals, as JavaScript's toFixed
+/// writes it: from the value the float really holds, a tie going up. `{d:.1}`
+/// rounds the shortest decimal that reads back as the float, so it makes 0.15
+/// into 0.2 although the float is a little less than that.
+pub fn toFixed(a: std.mem.Allocator, value: f64, digits: usize) ![]const u8 {
+    const mantissa_bits = 53;
+    const scale = std.math.powi(u64, 10, digits) catch return error.TooManyDigits;
+    if (scale > 1_000_000) return error.TooManyDigits;
+    const parts = std.math.frexp(value);
+    // From here up a float has no fraction to round.
+    if (parts.exponent >= mantissa_bits) return std.fmt.allocPrint(a, "{d:.[1]}", .{ value, digits });
+    const mantissa: u128 = @intFromFloat(parts.significand * (1 << mantissa_bits));
+    const shift: u32 = @intCast(mantissa_bits - parts.exponent);
+    // Anything this small is nothing at all in six decimals.
+    const n: u128 = if (shift > 100) 0 else blk: {
+        const s: u7 = @intCast(shift);
+        break :blk (mantissa * scale + (@as(u128, 1) << (s - 1))) >> s;
+    };
+    if (digits == 0) return std.fmt.allocPrint(a, "{d}", .{n});
+    return std.fmt.allocPrint(a, "{d}.{d:0>[2]}", .{ n / scale, n % scale, digits });
+}
 pub fn bytes(p: *P, value: f64, digits: usize) ![]const u8 {
     if (!std.math.isFinite(value)) return "—";
     var v = @max(0, value);
     for ([_][]const u8{ "B", "KiB", "MiB", "GiB", "TiB", "PiB" }, 0..) |unit, i| {
         if (v < 1024 or i == 5) {
-            return p.fmt("{s} {s}", .{ try @import("memory.zig").fixed(p.ctx.allocator, v, if (i == 0) 0 else digits), unit });
+            return p.fmt("{s} {s}", .{ try toFixed(p.ctx.allocator, v, if (i == 0) 0 else digits), unit });
         }
         v /= 1024;
     }

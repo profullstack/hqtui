@@ -1,10 +1,12 @@
 const std = @import("std");
 const memory = @import("memory.zig");
+const story = @import("story.zig");
 pub const Value = std.json.Value;
 pub const screens = [_][]const u8{ "dashboard", "traffic", "sessions", "network", "services", "components", "graphics", "themes", "input", "stress", "memory" };
-/// The key that jumps straight to each screen. Digits run out at ten.
+/// The key that goes to each screen. There are only ten digits.
 pub const screen_keys = "1234567890m";
-pub const memory_screen = 10;
+/// Where the memory screen sits in `screens`.
+pub const memory_screen = screens.len - 1;
 pub const themes = [_][]const u8{ "dark", "dracula", "nord", "tokyo-night", "gruvbox", "matrix", "monochrome", "high-contrast", "light" };
 pub fn eq(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
@@ -150,12 +152,13 @@ pub const State = struct {
     clock: [8]u8 = "12:00:00".*,
     panes: [screens.len * 8]Pane = [_]Pane{.{}} ** (screens.len * 8),
     focused: [screens.len]usize = [_]usize{1} ++ [_]usize{0} ** (screens.len - 1),
-    /// Memory screen: what it has seen, and the time it is drawing.
-    memory: memory.Tracker,
-    memory_now: f64 = 0,
-    memory_cursor: memory.Cursor = .{},
-    /// Set by a key, which knows no time; the main loop restarts the script.
-    memory_replay: bool = false,
+    /// Everything the memory screen has seen. It outlives every frame and every
+    /// refresh of `parsed`.
+    memory: memory.Memory,
+    /// What the collector last read for it, in the same arena as `parsed`.
+    reading: ?memory.Reading = null,
+    /// How far into the memory screen's story the simulation is.
+    story_step: usize = 0,
     missing: []const u8 = "",
     cpu_previous: [257][2]f64 = [_][2]f64{.{ 0, 0 }} ** 257,
     net_previous: [2]f64 = .{ 0, 0 },
@@ -170,20 +173,39 @@ pub const State = struct {
     session_history: [240]f64 = [_]f64{0} ** 240,
     connection_history: [240]f64 = [_]f64{0} ** 240,
     pub fn init(gpa: std.mem.Allocator, real: bool, seed: u32) !State {
-        var result = State{ .parsed = try std.json.parseFromSlice(Value, gpa, @embedFile("sample.json"), .{}), .gpa = gpa, .memory = .{ .gpa = gpa }, .real = real, .seed = seed };
+        var result = State{ .parsed = try std.json.parseFromSlice(Value, gpa, @embedFile("sample.json"), .{}), .gpa = gpa, .memory = .init(gpa), .real = real, .seed = seed };
         if (real) {
             blank(&result.parsed.value);
             ptr(&result.parsed.value, "telemetry.http").* = .null;
             ptr(&result.parsed.value, "telemetry.power").* = .null;
         } else {
             for (0..120) |_| try result.simulate();
+            try result.restartStory();
         }
         return result;
     }
     pub fn deinit(self: *State) void {
         self.parsed.deinit();
         self.memory.deinit();
-        self.memory_cursor.order.deinit(self.gpa);
+    }
+    /// Take the memory screen back to the start of its story. Only a simulated
+    /// machine has one.
+    pub fn restartStory(self: *State) !void {
+        if (!self.real) try self.tellStory(story.prelude);
+    }
+    /// Tell the story again from the beginning, up to a step.
+    pub fn tellStory(self: *State, steps: usize) !void {
+        const fresh = try story.remembered(self.gpa, steps);
+        self.memory.deinit();
+        self.memory = fresh;
+        self.story_step = steps;
+    }
+    /// Play the next reading of the story.
+    pub fn playStory(self: *State) !void {
+        if (self.real) return;
+        var stage: story.Stage = undefined;
+        try self.memory.observe(story.reading(self.story_step, &stage));
+        self.story_step += 1;
     }
     /// The seam between panels: zero while collapsed, so their borders merge.
     /// The library merges a seam only where two bordered siblings already
@@ -376,8 +398,8 @@ pub const State = struct {
             self.theme = (self.theme + themes.len - 1) % themes.len;
         } else if (eq(k, "right") and self.screen == 7) {
             self.theme = (self.theme + 1) % themes.len;
-        } else if (eq(k, "r") and self.screen == memory_screen and !self.real) {
-            self.memory_replay = true;
+        } else if (eq(k, "r") and self.screen == memory_screen) {
+            try self.restartStory();
         } else if (k.len == 1 and std.mem.indexOfScalar(u8, screen_keys, k[0]) != null) {
             self.screen = std.mem.indexOfScalar(u8, screen_keys, k[0]).?;
         } else {
