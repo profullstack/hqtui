@@ -5,7 +5,7 @@
     "platform": "linux 7.0.0-43-generic",
     "arch": "x64",
     "memory_gb": 91,
-    "date": "2026-12-09",
+    "date": "2026-12-10",
     "iterations": 2000,
     "trials": 3
   },
@@ -1483,13 +1483,13 @@
     {
       "language": "typescript",
       "library": "hqtui",
-      "library_version": "0.13.0",
+      "library_version": "0.14.1",
       "runtime": "bun 1.4.4",
       "workload": "core.unchanged",
       "width": 200,
       "height": 50,
       "iterations": 2000,
-      "ns_per_frame": 49092.913499999995,
+      "ns_per_frame": 11500.169000000027,
       "bytes_per_frame": 0,
       "note": "",
       "trials": 3
@@ -1497,13 +1497,13 @@
     {
       "language": "typescript",
       "library": "hqtui",
-      "library_version": "0.13.0",
+      "library_version": "0.14.1",
       "runtime": "bun 1.4.4",
       "workload": "core.sparse",
       "width": 200,
       "height": 50,
       "iterations": 2000,
-      "ns_per_frame": 55984.45949999998,
+      "ns_per_frame": 50579.23450000001,
       "bytes_per_frame": 781,
       "note": "",
       "trials": 3
@@ -1511,13 +1511,13 @@
     {
       "language": "typescript",
       "library": "hqtui",
-      "library_version": "0.13.0",
+      "library_version": "0.14.1",
       "runtime": "bun 1.4.4",
       "workload": "core.full",
       "width": 200,
       "height": 50,
       "iterations": 2000,
-      "ns_per_frame": 272183.489,
+      "ns_per_frame": 202530.08200000002,
       "bytes_per_frame": 10341,
       "note": "",
       "trials": 3
@@ -1525,13 +1525,13 @@
     {
       "language": "typescript",
       "library": "hqtui",
-      "library_version": "0.13.0",
+      "library_version": "0.14.1",
       "runtime": "bun 1.4.4",
       "workload": "scene.full",
       "width": 200,
       "height": 50,
       "iterations": 500,
-      "ns_per_frame": 631806.2059999998,
+      "ns_per_frame": 342017.466,
       "bytes_per_frame": 13318,
       "note": "",
       "trials": 3
@@ -1539,13 +1539,13 @@
     {
       "language": "typescript",
       "library": "hqtui",
-      "library_version": "0.13.0",
+      "library_version": "0.14.1",
       "runtime": "bun 1.4.4",
       "workload": "scene.update",
       "width": 200,
       "height": 50,
       "iterations": 500,
-      "ns_per_frame": 378688.1560000002,
+      "ns_per_frame": 135216.47600000005,
       "bytes_per_frame": 7.548,
       "note": "",
       "trials": 3
@@ -1601,7 +1601,7 @@
       "width": 200,
       "height": 50,
       "iterations": 500,
-      "ns_per_frame": 11769034.812,
+      "ns_per_frame": 13327355.638,
       "bytes_per_frame": 18626,
       "note": "Ink has no border titles: title on the first inner line; bytes are the frame string, with no cursor positioning",
       "trials": 3
@@ -1615,9 +1615,9 @@
       "width": 200,
       "height": 50,
       "iterations": 500,
-      "ns_per_frame": 11107183.171999976,
+      "ns_per_frame": 11210220.54600004,
       "bytes_per_frame": 260.304,
-      "note": "render() + rerender() on a fake 200x50 TTY with incrementalRendering: true; time is the synchronous rerender() (reconcile, layout, output, write) summed per tick, with a 3 ms idle gap between ticks (untimed) so Ink's 30 fps throttle, raised via maxFps, never defers a frame (Ink's line differ: unchanged lines are skipped, changed lines rewritten from their first difference); Ink's default mode erases and rewrites the whole frame: 11181.1 us, 14243 B per frame",
+      "note": "render() + rerender() on a fake 200x50 TTY with incrementalRendering: true; time is the synchronous rerender() (reconcile, layout, output, write) summed per tick, with a 3 ms idle gap between ticks (untimed) so Ink's 30 fps throttle, raised via maxFps, never defers a frame (Ink's line differ: unchanged lines are skipped, changed lines rewritten from their first difference); Ink's default mode erases and rewrites the whole frame: 13009.6 us, 14243 B per frame",
       "trials": 3
     },
     {
@@ -1629,7 +1629,7 @@
       "width": 200,
       "height": 50,
       "iterations": 2000,
-      "ns_per_frame": 22841.1485,
+      "ns_per_frame": 24707.233999999993,
       "bytes_per_frame": 22,
       "note": "every frame is wrapped in synchronized output and hides the cursor, even with nothing to draw",
       "trials": 3
@@ -1643,7 +1643,7 @@
       "width": 200,
       "height": 50,
       "iterations": 2000,
-      "ns_per_frame": 54107.66099999999,
+      "ns_per_frame": 53568.45100000001,
       "bytes_per_frame": 946,
       "note": "",
       "trials": 3
@@ -1657,7 +1657,7 @@
       "width": 200,
       "height": 50,
       "iterations": 2000,
-      "ns_per_frame": 141542.0765,
+      "ns_per_frame": 147518.08499999996,
       "bytes_per_frame": 10363,
       "note": "",
       "trials": 3
@@ -1671,7 +1671,7 @@
       "width": 200,
       "height": 50,
       "iterations": 500,
-      "ns_per_frame": 246737.01399999982,
+      "ns_per_frame": 258747.2580000001,
       "bytes_per_frame": 14462,
       "note": "drawBox + Table redrawn by tui's app loop; the renderer is invalidated each tick, so every cell is sent",
       "trials": 3
@@ -1685,7 +1685,7 @@
       "width": 200,
       "height": 50,
       "iterations": 500,
-      "ns_per_frame": 150743.34999999998,
+      "ns_per_frame": 175180.64600000004,
       "bytes_per_frame": 30.314,
       "note": "drawBox + Table redrawn by tui's app loop, diffed by its renderer",
       "trials": 3
@@ -1699,7 +1699,7 @@
       "width": 200,
       "height": 50,
       "iterations": 2000,
-      "ns_per_frame": 11330.009937286377,
+      "ns_per_frame": 11984.9294424057,
       "bytes_per_frame": 22,
       "note": "every frame is wrapped in synchronized output and hides the cursor, even with nothing to draw",
       "trials": 3
@@ -1713,7 +1713,7 @@
       "width": 200,
       "height": 50,
       "iterations": 2000,
-      "ns_per_frame": 67878.60608100891,
+      "ns_per_frame": 69527.68206596375,
       "bytes_per_frame": 946,
       "note": "",
       "trials": 3
@@ -1727,7 +1727,7 @@
       "width": 200,
       "height": 50,
       "iterations": 2000,
-      "ns_per_frame": 323508.260011673,
+      "ns_per_frame": 317203.9164304733,
       "bytes_per_frame": 10363,
       "note": "",
       "trials": 3
@@ -1741,7 +1741,7 @@
       "width": 200,
       "height": 50,
       "iterations": 500,
-      "ns_per_frame": 238079.47397232056,
+      "ns_per_frame": 253272.22156524658,
       "bytes_per_frame": 14462,
       "note": "drawBox + Table redrawn by tui's app loop; the renderer is invalidated each tick, so every cell is sent",
       "trials": 3
@@ -1755,7 +1755,7 @@
       "width": 200,
       "height": 50,
       "iterations": 500,
-      "ns_per_frame": 179621.36602401733,
+      "ns_per_frame": 170730.71384429932,
       "bytes_per_frame": 30.314,
       "note": "drawBox + Table redrawn by tui's app loop, diffed by its renderer",
       "trials": 3

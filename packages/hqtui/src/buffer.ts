@@ -91,7 +91,7 @@ export class FrameBuffer {
     // Uint32Array, so it applies ToUint32: 2**32 + 0x1b looks like a harmless
     // large number but truncates to a live ESC. Coerce first, then check.
     // A lead-less continuation is not writable either; it would silently eat a
-    // column out of the row. Ordered so printable ASCII costs one comparison.
+    // column out of the row. Printable ASCII leaves early.
     value = value >>> 0;
     if (value >= 0x7f) {
       if (isUnsafeCodepoint(value) || value === CONTINUATION) value = 32;
@@ -100,8 +100,8 @@ export class FrameBuffer {
     } else if (value < 0x20) {
       value = 32;
     }
-    const w = cellWidth(value);
-    const i = this.index(x, y);
+    const i = y * this.width + x;
+    const w = value < 0x300 ? 1 : cellWidth(value);
     // Overwriting the tail of a wide char to our left would orphan it; blank it.
     if (this.chars[i] === CONTINUATION && x > 0) this.chars[i - 1] = 32;
     this.chars[i] = value;
@@ -151,8 +151,21 @@ export class FrameBuffer {
     const y0 = Math.max(0, y);
     const x1 = Math.min(this.width, x + w);
     const y1 = Math.min(this.height, y + h);
+    if (x0 >= x1) return;
+    const plain = ch >= 0x20 && ch < 0x7f;
     for (let cy = y0; cy < y1; cy++) {
-      for (let cx = x0; cx < x1; cx++) this.setCell(cx, cy, ch, style);
+      const from = cy * this.width + x0;
+      const to = from + x1 - x0;
+      // A run of one printable character needs none of setCell's checks, as
+      // long as it does not cut a wide character in half.
+      if (!plain || this.chars.subarray(from, to).includes(CONTINUATION)) {
+        for (let cx = x0; cx < x1; cx++) this.setCell(cx, cy, ch, style);
+        continue;
+      }
+      this.chars.fill(ch, from, to);
+      if (style?.fg !== undefined) this.fg.fill(style.fg, from, to);
+      if (style?.bg !== undefined) this.bg.fill(style.bg, from, to);
+      if (style?.attrs !== undefined) this.attrs.fill(style.attrs, from, to);
     }
   }
 
