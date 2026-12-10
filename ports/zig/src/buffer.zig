@@ -182,7 +182,11 @@ pub const FrameBuffer = struct {
                 return 1;
             }
         }
-        return @max(1, w);
+        const columns: usize = @max(1, w);
+        // Overwriting the lead of a wide char would orphan its tail, and the
+        // next write there would blank this one.
+        if (ux + columns < self.width and self.chars[i + columns] == unicode.continuation) self.chars[i + columns] = 32;
+        return columns;
     }
 
     /// Write text left to right. Returns the number of columns written.

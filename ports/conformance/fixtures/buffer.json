@@ -339,6 +339,89 @@
     }
   },
   {
+    "name": "overwrite-wide-lead",
+    "width": 8,
+    "height": 1,
+    "ops": [
+      {
+        "op": "write",
+        "x": 0,
+        "y": 0,
+        "text": "日本語"
+      },
+      {
+        "op": "setCell",
+        "x": 0,
+        "y": 0,
+        "value": 65
+      },
+      {
+        "op": "setCell",
+        "x": 1,
+        "y": 0,
+        "value": 66
+      },
+      {
+        "op": "write",
+        "x": 3,
+        "y": 0,
+        "text": "字"
+      }
+    ],
+    "result": {
+      "width": 8,
+      "height": 1,
+      "chars": [
+        [
+          1,
+          65
+        ],
+        [
+          1,
+          66
+        ],
+        [
+          1,
+          32
+        ],
+        [
+          1,
+          23383
+        ],
+        [
+          1,
+          4294967295
+        ],
+        [
+          3,
+          32
+        ]
+      ],
+      "fg": [
+        [
+          8,
+          0
+        ]
+      ],
+      "bg": [
+        [
+          8,
+          0
+        ]
+      ],
+      "attrs": [
+        [
+          8,
+          0
+        ]
+      ],
+      "clusters": [],
+      "text": [
+        "AB 字   "
+      ]
+    }
+  },
+  {
     "name": "combining",
     "width": 8,
     "height": 1,

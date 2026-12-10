@@ -19,9 +19,15 @@ two differ, it is called out in the module that differs.
 from .app import App, AppOptions, FrameStats, RenderArgs
 from .buffer import Attrs, FrameBuffer, Style
 from .capabilities import Capabilities, CapabilityOverrides, ColorDepth, detect_capabilities
-from .color import Color, DEFAULT_COLOR, Gradient, from_256
+from .color import Color, DEFAULT_COLOR, Gradient, from_256, rgb
 from .diff import EncodeResult, Encoder, encode_full
-from .graphics import BrailleCanvas, FillMode
+from .filter import (
+    FuzzyMatch, LineFilter, Match, find_match, fuzzy_filter, fuzzy_match, highlight_matches,
+)
+from .graphics import (
+    Body, BrailleCanvas, FillMode, Hit, PixelCanvas, PixelImage, Shader, Sprite, Tile, Tilemap,
+    create_sprite, draw_pixels, draw_shader, draw_sprite, overlaps,
+)
 from .icons import IconGlyphs, icon, icon_glyphs, icon_mode, icon_names, set_icon_mode
 from .emoji import (
     EmojiInfo,
@@ -35,12 +41,22 @@ from .emoji import (
     set_emoji_mode,
 )
 from .input import InputParser, KeyEvent, MouseAction, MouseEvent, match_key
+from .keymap import Binding, GLOBAL_SCOPE, HelpEntry, Keymap
 from .layout import Constraint, Direction, Rect, solve, stack
+from .markdown import markdown_lines, markdown_spans
+from .motion import EASINGS, FixedStep, Spring, Transition, lerp
+from .richtext import (
+    RichText, Span, SpanLine, fit_spans, span_style, span_text, span_width, to_span_lines,
+    truncate_spans, wrap_rich, wrap_spans,
+)
 from .surface import BorderStyle, BoxOptions, Surface, TextOptions
 from .terminal import Terminal, TerminalOptions, TerminalSize, emergency_restore
+from .text_edit import TextEditState, edit_text, insert_text
 from .testing import render_to_ansi, render_to_html, render_to_screen, render_to_text
 from .theme import THEMES, Theme, define_theme, resolve_theme
-from .ui import Cell, Container, Grid, GridSpec, Layout, Panel, ScrollHandlers
+from .ui import (
+    Cell, Container, Grid, GridSpec, HitRegion, Layout, Panel, PointerCapture, ScrollHandlers,
+)
 from .unicode import Align, fit, string_width, truncate, wrap
 
 __version__ = "0.2.0"
@@ -64,6 +80,16 @@ __all__ = [
     "IconGlyphs", "icon", "icon_glyphs", "icon_mode", "icon_names", "set_icon_mode",
     "EmojiInfo", "emoji", "emoji_info", "emoji_mode", "emoji_names", "emoji_search", "emoji_text",
     "emojify", "set_emoji_mode",
+    "Binding", "GLOBAL_SCOPE", "HelpEntry", "Keymap",
+    "EASINGS", "FixedStep", "Spring", "Transition", "lerp",
+    "FuzzyMatch", "LineFilter", "Match", "find_match", "fuzzy_filter", "fuzzy_match",
+    "highlight_matches", "markdown_lines", "markdown_spans",
+    "RichText", "Span", "SpanLine", "fit_spans", "span_style", "span_text", "span_width",
+    "to_span_lines", "truncate_spans", "wrap_rich", "wrap_spans",
+    "TextEditState", "edit_text", "insert_text",
+    "Body", "Hit", "HitRegion", "PixelCanvas", "PixelImage", "PointerCapture", "Shader",
+    "Sprite", "Tile", "Tilemap", "create_sprite", "draw_pixels", "draw_shader",
+    "draw_sprite", "overlaps", "rgb",
 ]
 
 from . import widgets  # noqa: E402  (re-exported for `hqtui.widgets.*`)

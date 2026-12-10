@@ -107,3 +107,16 @@ frames, six custom frames, all eleven interactive tabs, resizing, quit/SIGTERM
 terminal restoration, and Linux live and injected collector data. The Nim API
 suite also checks UTF-8, diff output, failed updates, errors and move ownership.
 CI builds the examples and runs acceptance on Linux and macOS.
+
+## Kit
+
+Widgets for forms and reading (slider, choices, text area, Markdown, scroll
+area, pixels), and the pure functions that go with them: what a key does to a
+control, fuzzy filtering, and Markdown as lines. Fields and functions are in the
+[protocol](../bindings/PROTOCOL.md).
+
+```nim
+ui.slider(40, %*{"label": "Volume"})
+ui.markdown("Some **bold** text", %*{"size": 3})
+echo fuzzyFilter(["docs", "src/main.ts"], "main") # @["src/main.ts"]
+```

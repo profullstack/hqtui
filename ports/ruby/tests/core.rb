@@ -20,4 +20,17 @@ raise 'resize' unless s.render.lines.length==4
 s.close;s.close
 expect_error {s.render}
 expect_error {Hqtui::Scene.new(theme:'unknown')}
+s=Hqtui::Scene.new(width:30,height:9)
+ui=Hqtui::UI.new
+ui.slider(5,max:10,label:'vol').choices(['One','Two'],chosen:[1]).text_area('typed',size:1).markdown('# Title',size:1)
+ui.scroll_area(Hqtui.markdown_lines('some **bold** 世界',width:20),size:1).pixels(2,[0xff0000,'#00ff00',nil,'primary'])
+text=s.set(ui).render
+['vol ━','( ) One','(●) Two',' typed','Title','some bold 世界','▀'].each {|part| raise "kit: #{part}" unless text.include?(part)}
+s.close
+raise 'fuzzy' unless Hqtui.fuzzy_filter(['docs','src/main.ts'],'main')==['src/main.ts']
+raise 'slider key' unless Hqtui.slider_key(4,'up',step:2)==6 && Hqtui.slider_key(4,'z').nil?
+raise 'choice key' unless Hqtui.choice_key(['a','b'],'down',index:0)['chosen']==[1]
+raise 'text area' unless Hqtui.text_area_key('日本',1,'enter',width:9)=={'value'=>"日\n本",'cursor'=>2}
+raise 'insert' unless Hqtui.text_area_insert('ab',1,'x')['value']=='axb'
+expect_error {Hqtui.kit('missing')}
 puts 'Ruby: custom widgets, UTF-8, diff, errors, resize, ownership passed'

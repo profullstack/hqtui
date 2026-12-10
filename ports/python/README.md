@@ -93,6 +93,44 @@ python -m examples.dashboard_mini # small library example
 python -m examples.screenshot     # renders to stdout, no TTY needed
 ```
 
+## Kit
+
+The same toolkit as the reference, checked against the same vectors
+(`tests/test_conformance_kit.py`). Your app owns the state; every control is a
+drawing plus a pure function from a key to the next state.
+
+```python
+import hqtui.widgets as w
+from hqtui import rgb
+
+def view(f):
+    ui = f.ui
+    ui.slider(w.SliderOptions(label="vol", value=state.volume), state.set_volume)
+    ui.choices(w.ChoicesOptions(items=[w.Choice("Daily"), w.Choice("Weekly")],
+                                state=state.when), state.set_when)
+    ui.text_area(w.TextAreaOptions(value=state.note.value, cursor=state.note.cursor))
+    ui.markdown(state.reply, w.ScrollAreaOptions(stick_to_end=True))
+    ui.shader(lambda x, y, t, width, height: rgb(x * 4, y * 4, int(t * 30)))
+
+def on_key(event):
+    volume = w.slider_key(state.volume, event)
+    if volume is not None:
+        state.volume = volume
+```
+
+| Module | What |
+|---|---|
+| `hqtui.widgets` | `slider_key`, `choice_key`, `edit_text_area`, `ScrollAreaOptions` |
+| `hqtui.markdown` | `markdown_lines`, `markdown_spans`, safe on a half-arrived stream |
+| `hqtui.graphics` | `PixelCanvas`, `PixelImage`, `Sprite`, `Tilemap`, shaders |
+| `hqtui.motion` | `Spring`, `Transition`, `FixedStep`, `EASINGS` |
+| `hqtui.filter` | `find_match`, `fuzzy_filter`, `LineFilter` |
+| `hqtui.keymap` | `Keymap` with scopes, and the help text it implies |
+| `hqtui.richtext`, `hqtui.text_edit` | `Span` lines, one-line editing |
+
+A slider follows a drag wherever the pointer goes until the button comes up;
+any `HitRegion` can do the same with `on_drag`.
+
 ## Testing without a terminal
 
 ```python

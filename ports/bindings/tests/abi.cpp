@@ -3,10 +3,12 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
-static void check(bool ok) {
+static void check_at(bool ok, int line) {
   if (!ok)
-    throw std::runtime_error(hqb_error());
+    throw std::runtime_error("line " + std::to_string(line) + ": " +
+                             hqb_error());
 }
+#define check(...) check_at((__VA_ARGS__), __LINE__)
 int main() {
   try {
     check(hqb_abi_version() == 1);
@@ -45,6 +47,44 @@ int main() {
         R"({"screen":"memory","now":2,"trace":[{"time":0,"clock":"","total":100,"used":50,"apps":[{"name":"traced-app","bytes":40,"processes":1,"largest":40}]}]})",
         "text");
     check(traced.find("traced-app") != traced.npos);
+    auto kit = [](const char *name, const char *json) -> std::string {
+      const char *out = hqb_kit(name, json, strlen(json));
+      return out ? out : "error";
+    };
+    check(kit("missing", "{}") == "error");
+    check(kit("slider_key", "{") == "error");
+    check(kit("slider_key", R"({"value":4,"key":"up","step":2})") == "6");
+    check(kit("slider_key", R"({"value":4,"key":"z"})") == "null");
+    check(kit("fuzzy_filter",
+              R"({"items":["docs","src/main.ts","mine"],"query":"main"})") ==
+          R"(["src/main.ts"])");
+    check(kit("choice_key",
+              R"({"items":["a",{"label":"b","disabled":true},"c"],"index":0,"key":"down"})") ==
+          R"({"chosen":[2],"index":2,"typed":""})");
+    check(kit("text_area_key",
+              R"({"value":"日本","cursor":1,"key":"enter"})") ==
+          "{\"cursor\":2,\"value\":\"日\\u000a本\"}");
+    check(kit("text_area_insert", R"({"value":"ab","text":"c\"\\"})") ==
+          R"({"cursor":5,"value":"abc\"\\"})");
+    check(kit("markdown_lines", R"({"text":"**hi** you","width":20})") ==
+          R"([[{"attrs":1,"text":"hi"},{"text":" you"}]])");
+    const char *controls =
+        R"({"type":"col","children":[{"type":"slider","value":5,"max":10,"label":"vol"},
+        {"type":"choices","items":["One",{"label":"Two","hint":"2nd"}],"chosen":[1]},
+        {"type":"textarea","value":"typed","size":1},
+        {"type":"markdown","text":"# Title","size":1},
+        {"type":"scrollarea","lines":["first",[{"text":"second","color":"primary"}]],"size":2},
+        {"type":"pixels","width":2,"colors":[16711680,"#00ff00",null,"primary"]}]})";
+    check(hqb_set(s, controls, strlen(controls)));
+    std::string drawn = hqb_render(s, "text");
+    for (auto part : {"vol ━", "( ) One", "(●) Two  2nd", " typed", "Title",
+                      "first", "second", "▀"})
+      check(drawn.find(part) != drawn.npos);
+    for (auto bad : {R"({"type":"pixels","width":0,"colors":[]})",
+                     R"({"type":"pixels","width":1,"colors":[-1]})",
+                     R"({"type":"choices","items":["a"],"index":-1})"})
+      check(!hqb_set(s, bad, strlen(bad)));
+    check(hqb_set(s, good, strlen(good)));
     check(hqb_demo("{}", 2) == -1);
     check(hqb_demo("[1]", 3) == -1);
     check(hqb_poll(s, 0) == nullptr);

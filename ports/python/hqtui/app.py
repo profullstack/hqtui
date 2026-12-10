@@ -27,12 +27,12 @@ from .buffer import FrameBuffer
 from .capabilities import Capabilities, ColorDepth
 from .color import DEFAULT_COLOR
 from .diff import Encoder
-from .input import InputEvent, KeyEvent, MouseAction, MouseEvent, match_key
+from .input import InputEvent, KeyEvent, MouseEvent, match_key
 from .layout import Direction
 from .surface import Surface
 from .terminal import Terminal, TerminalOptions, TerminalSize
 from .theme import Theme, resolve_theme
-from .ui import Container, HitRegion, RenderContext
+from .ui import Container, HitRegion, PointerCapture, RenderContext
 
 __all__ = ["App", "AppOptions", "FrameStats", "RenderArgs"]
 
@@ -115,6 +115,7 @@ class App:
         self._focus_count = 0
         self._focus_actions: list = []
         self._hits: list[HitRegion] = []
+        self._pointer = PointerCapture()
 
         self._handlers: dict[str, list[Callable]] = {
             "key": [], "mouse": [], "paste": [], "focus": [],
@@ -273,19 +274,8 @@ class App:
             self._emit("focus", event)
 
     def _dispatch_mouse(self, event: MouseEvent) -> None:
-        # Later regions are drawn on top, so hit-test in reverse.
-        for hit in reversed(self._hits):
-            if not hit.rect.contains(event.x, event.y):
-                continue
-            lx, ly = event.x - hit.rect.x, event.y - hit.rect.y
-            if event.action == MouseAction.SCROLL and hit.on_scroll:
-                hit.on_scroll(event.scroll)
-            elif event.action == MouseAction.PRESS and hit.on_click:
-                hit.on_click(lx, ly, event.button.value)
-            elif event.action == MouseAction.MOVE and hit.on_hover:
-                hit.on_hover(lx, ly)
+        if self._pointer.dispatch(self._hits, event):
             self._dirty = True
-            return
 
     def frame(self) -> FrameStats:
         """Build one frame and push the difference to the terminal."""

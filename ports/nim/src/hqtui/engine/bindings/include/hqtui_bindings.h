@@ -32,6 +32,10 @@ const char *hqb_render(hqb_scene *scene, const char *format);
  * "total":...,"used":...,"apps":[{"name","bytes","processes","largest"}]}]}. */
 const char *hqb_demo_frame(hqb_scene *scene, const char *screen,
                            const char *format);
+/* A pure function of the kit by name, its arguments as a JSON object and its
+ * result as JSON: fuzzy_filter, markdown_lines, slider_key, choice_key,
+ * text_area_key, text_area_insert. NULL on failure. See PROTOCOL.md. */
+const char *hqb_kit(const char *name, const char *json, size_t length);
 /* Optional native terminal transport for custom language applications.
  * One terminal/demo per process; close/destroy restores it. poll returns a
  * copied raw UTF-8/escape byte chunk (possibly empty); NULL means failure.

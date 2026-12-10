@@ -79,7 +79,8 @@ void validate(const Json &n, int depth, int &count) {
       "badge",    "progress", "sparkline", "heatbar",   "columns", "donut",
       "list",     "tree",     "button",    "checkbox",  "select",  "input",
       "tabs",     "statusbar", "label",     "heading",   "meters",  "modal",
-      "commandpalette",        "tooltip",   "scrollbar", "chart",     "calendar"};
+      "commandpalette",        "tooltip",   "scrollbar", "chart",     "calendar",
+      "slider",   "choices",  "textarea",  "markdown",  "scrollarea", "pixels"};
   if (std::find(types.begin(), types.end(), type) == types.end())
     throw std::runtime_error("unknown widget: " + type);
   if (!n["children"].null() &&
@@ -87,6 +88,55 @@ void validate(const Json &n, int depth, int &count) {
     throw std::runtime_error("children must be an array");
   for (auto &child : n["children"].array())
     validate(child, depth + 1, count);
+}
+// Positions in a string cross the ABI as characters (code points), which every
+// language can count; the library works in bytes.
+size_t byte_offset(const std::string &s, int characters) {
+  size_t at = 0;
+  for (; at < s.size(); at++)
+    if ((static_cast<unsigned char>(s[at]) & 192) != 128 && characters-- == 0)
+      break;
+  return at;
+}
+int character_offset(const std::string &s, size_t bytes) {
+  int count = 0;
+  for (size_t at = 0; at < std::min(bytes, s.size()); at++)
+    count += (static_cast<unsigned char>(s[at]) & 192) != 128;
+  return count;
+}
+size_t cursor_of(const Json &n, const std::string &value) {
+  return n["cursor"].null()
+             ? value.size()
+             : byte_offset(value, integer(n["cursor"], 0, 0, 1048576));
+}
+SliderRange range_of(const Json &n) {
+  SliderRange o;
+  o.min = n["min"].n(o.min);
+  o.max = n["max"].n(o.max);
+  o.step = n["step"].n(o.step);
+  return o;
+}
+Choices choices_of(const Json &n) {
+  Choices o;
+  for (auto &item : n["items"].array())
+    o.items.push_back({item["label"].s(item.s("")), item["hint"].s(""),
+                       item["disabled"].b(false)});
+  if (o.items.size() > 10000)
+    throw std::runtime_error("too many choices");
+  o.state.index = integer(n["index"], 0, 0, 10000);
+  for (auto &index : n["chosen"].array())
+    o.state.chosen.push_back(integer(index, 0, 0, 10000));
+  o.state.typed = n["typed"].s("");
+  o.multiple = n["multiple"].b(false);
+  o.loop = n["loop"].b(true);
+  return o;
+}
+ScrollArea window_of(const Json &n) {
+  ScrollArea o;
+  o.offset = integer(n["offset"], 0, 0, 1000000);
+  o.stick_to_end = n["stickToEnd"].b(false);
+  o.scrollbar = n["scrollbar"].b(true);
+  return o;
 }
 /// An overlay drawn after layout, over the whole frame. Collected while the
 /// tree is walked rather than drawn where it appears, because a modal centred
@@ -413,6 +463,61 @@ void node(UI &ui, const Json &n, std::vector<PendingOverlay> &overlays) {
     if (bar.items.size() + bar.right.size() > 100)
       throw std::runtime_error("too many status items");
     ui.status_bar(bar);
+  } else if (type == "slider") {
+    Slider o;
+    static_cast<SliderRange &>(o) = range_of(n);
+    o.value = n["value"].n();
+    o.label = n["label"].s("");
+    o.focused = n["focused"].b(false);
+    o.disabled = n["disabled"].b(false);
+    o.color = n["color"].null() ? 0 : c;
+    ui.slider(o);
+  } else if (type == "choices") {
+    auto o = choices_of(n);
+    o.focused = n["focused"].b(false);
+    o.color = n["color"].null() ? 0 : c;
+    ui.choices(o);
+  } else if (type == "textarea") {
+    TextArea o;
+    o.value = n["value"].s("");
+    o.cursor = cursor_of(n, o.value);
+    o.placeholder = n["placeholder"].s("");
+    o.focused = n["focused"].b(false);
+    o.color = n["color"].null() ? 0 : c;
+    ui.text_area(o, size(n));
+  } else if (type == "markdown") {
+    ui.markdown(n["text"].s(""), window_of(n), size(n));
+  } else if (type == "scrollarea") {
+    auto o = window_of(n);
+    for (auto &line : n["lines"].array()) {
+      SpanLine spans;
+      if (std::holds_alternative<Json::Array>(line.value))
+        for (auto &span : line.array())
+          spans.push_back(
+              {span["text"].s(""),
+               {color(span["color"], ui.t(), 0),
+                color(span["background"], ui.t(), 0),
+                uint16_t(integer(span["attrs"], 0, 0, 127))}});
+      else
+        spans.push_back({line.s("")});
+      o.lines.push_back(std::move(spans));
+    }
+    o.color = n["color"].null() ? 0 : c;
+    ui.scroll_area(std::move(o), size(n));
+  } else if (type == "pixels") {
+    // Row by row, `width` to a row: a number 0xRRGGBB, a color as anywhere
+    // else, or null for a pixel that is not there.
+    int w = integer(n["width"], 1, 1, 10000);
+    auto &colors = n["colors"].array();
+    auto canvas =
+        std::make_shared<PixelCanvas>(w, (int(colors.size()) + w - 1) / w);
+    for (size_t i = 0; i < colors.size(); i++)
+      canvas->data[i] =
+          std::holds_alternative<double>(colors[i].value)
+              ? 0x1000000u | Color(integer(colors[i], 0, 0, 0xffffff))
+              : color(colors[i], ui.t(), 0);
+    ui.draw([canvas](Surface s) { draw_pixels(s, *canvas); },
+            size(n, cells((canvas->height + 1) / 2)));
   } else if (type == "log") {
     std::vector<LogEntry> entries;
     for (auto &v : n["entries"].array())
@@ -427,6 +532,114 @@ void node(UI &ui, const Json &n, std::vector<PendingOverlay> &overlays) {
         },
         size(n));
   }
+}
+void encode(const Json &json, std::string &out) {
+  if (auto *text = std::get_if<std::string>(&json.value)) {
+    out += '"';
+    for (char c : *text) {
+      if (c == '"' || c == '\\')
+        out += '\\';
+      if (static_cast<unsigned char>(c) < 32) {
+        char escape[8];
+        std::snprintf(escape, sizeof escape, "\\u%04x", unsigned(c));
+        out += escape;
+      } else
+        out += c;
+    }
+    out += '"';
+  } else if (auto *array = std::get_if<Json::Array>(&json.value)) {
+    out += '[';
+    for (size_t i = 0; i < array->size(); i++) {
+      if (i)
+        out += ',';
+      encode((*array)[i], out);
+    }
+    out += ']';
+  } else if (auto *object = std::get_if<Json::Object>(&json.value)) {
+    out += '{';
+    bool first = true;
+    for (auto &entry : *object) {
+      if (!first)
+        out += ',';
+      first = false;
+      encode(Json(entry.first), out);
+      out += ':';
+      encode(entry.second, out);
+    }
+    out += '}';
+  } else
+    out += json.s("null");
+}
+Json hex_color(Color c) {
+  if (!c)
+    return {};
+  char text[8];
+  std::snprintf(text, sizeof text, "#%06x", unsigned(c & 0xffffff));
+  return text;
+}
+/// The kit's pure functions, by name: what a key does to a control's state,
+/// and text worked out for a widget to show.
+Json kit(const std::string &name, const Json &n) {
+  auto key = KeyEvent::of(n["key"].s(""));
+  auto edited = [](const std::optional<TextEditState> &state) -> Json {
+    if (!state)
+      return {};
+    return Json::Object{
+        {"value", state->value},
+        {"cursor", character_offset(state->value, state->cursor)}};
+  };
+  auto value = n["value"].s("");
+  if (name == "fuzzy_filter") {
+    std::vector<std::string> items;
+    for (auto &item : n["items"].array())
+      items.push_back(item.s(""));
+    Json::Array out;
+    for (auto &item : fuzzy_filter(items, n["query"].s("")))
+      out.emplace_back(item);
+    return out;
+  }
+  if (name == "markdown_lines") {
+    auto *t = hq_theme_named(n["theme"].s("dark").c_str());
+    if (!t)
+      throw std::runtime_error("unknown theme");
+    Json::Array out;
+    for (auto &line :
+         markdown_lines(n["text"].s(""), integer(n["width"], 80, 1, 500), *t)) {
+      Json::Array spans;
+      for (auto &span : line) {
+        Json::Object item{{"text", span.text}};
+        if (span.fg)
+          item["color"] = hex_color(span.fg);
+        if (span.bg)
+          item["background"] = hex_color(span.bg);
+        if (span.attrs)
+          item["attrs"] = int(span.attrs);
+        spans.emplace_back(std::move(item));
+      }
+      out.emplace_back(std::move(spans));
+    }
+    return out;
+  }
+  if (name == "slider_key") {
+    auto out = slider_key(n["value"].n(), key, range_of(n));
+    return out ? Json(*out) : Json();
+  }
+  if (name == "choice_key") {
+    auto o = choices_of(n);
+    auto out = choice_key(o.state, key, o.items, o);
+    if (!out)
+      return {};
+    Json::Array chosen(out->chosen.begin(), out->chosen.end());
+    return Json::Object{{"index", out->index},
+                        {"chosen", chosen},
+                        {"typed", out->typed}};
+  }
+  if (name == "text_area_key")
+    return edited(edit_text_area({value, cursor_of(n, value)}, key,
+                                 integer(n["width"], 80, 1, 500)));
+  if (name == "text_area_insert")
+    return edited(insert_lines({value, cursor_of(n, value)}, n["text"].s("")));
+  throw std::runtime_error("unknown kit function: " + name);
 }
 std::string hashes(const Buffer &frame) {
   std::string out = "[";
@@ -614,6 +827,17 @@ const char *hqb_demo_frame(hqb_scene *s, const char *screen,
       }))
     return nullptr;
   return s->output.c_str();
+}
+const char *hqb_kit(const char *name, const char *json, size_t length) {
+  thread_local std::string output;
+  if (!checked([&] {
+        if (!name)
+          throw std::runtime_error("missing kit function");
+        output.clear();
+        encode(kit(name, parse(json, length)), output);
+      }))
+    return nullptr;
+  return output.c_str();
 }
 int hqb_open(hqb_scene *s) {
   return checked([&] {

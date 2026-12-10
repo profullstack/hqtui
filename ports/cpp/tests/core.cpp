@@ -37,6 +37,11 @@ int main() {
     bool threw=false;
     try { moved.resize(-1,5); } catch(const std::runtime_error&) { threw=true; }
     CHECK(threw && moved.width()==20);
+    // Overwriting half of a wide character leaves nothing of it behind.
+    moved.clear(); moved.write(0,0,"日"); moved.write(0,0,"A"); moved.write(1,0,"B");
+    CHECK(moved.row(0)=="AB                  ");
+    moved.clear(); moved.write(1,0,"日"); moved.write(0,0,"本"); moved.write(2,0,"C");
+    CHECK(moved.row(0)=="本C                 ");
     moved.clear();
     hq_box_options options{};
     options.title="CPU";

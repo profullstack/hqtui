@@ -19,8 +19,10 @@ from .buffer import Style
 from .capabilities import Capabilities
 from .color import Color
 from . import graphics as g
-from .graphics import BrailleCanvas
+from .graphics import BrailleCanvas, PixelCanvas, PixelImage, Shader, draw_pixels, draw_shader
+from .input import MouseAction, MouseButton, MouseEvent
 from .layout import Constraint, Direction, Rect, solve, stack
+from .markdown import markdown_lines
 from .surface import BorderStyle, BoxOptions, Surface
 from .theme import Theme
 from .unicode import Align, string_width, wrap
@@ -30,6 +32,7 @@ __all__ = [
     "Grid",
     "HitRegion",
     "Panel",
+    "PointerCapture",
     "RenderContext",
     "ScrollHandlers",
 ]
@@ -45,6 +48,52 @@ class HitRegion:
     on_scroll: Callable[[int], None] | None = None
     """Receives -1 for up and 1 for down."""
     on_hover: Callable[[int, int], None] | None = None
+    on_drag: Callable[[int, int, str], None] | None = None
+    """The left button went down in here and is being dragged; the phase is
+    ``"start"``, ``"move"`` or ``"end"``. The region keeps the pointer until it
+    is let go, so the coordinates can be negative or past its edges."""
+
+
+class PointerCapture:
+    """Hands mouse events to the regions under them, remembering which one the
+    button went down in so that it gets every move until the button comes up."""
+
+    __slots__ = ("_held",)
+
+    def __init__(self) -> None:
+        self._held: HitRegion | None = None
+
+    def dispatch(self, regions: Sequence[HitRegion], event: MouseEvent) -> bool:
+        """Returns whether any region took it."""
+        action = event.action
+        held = self._held
+        if held is not None and action in (MouseAction.DRAG, MouseAction.RELEASE):
+            if action == MouseAction.RELEASE:
+                self._held = None
+            if held.on_drag:
+                held.on_drag(
+                    event.x - held.rect.x, event.y - held.rect.y,
+                    "move" if action == MouseAction.DRAG else "end",
+                )
+            return True
+        if action == MouseAction.PRESS:
+            self._held = None
+        # Later regions are drawn on top, so hit-test in reverse.
+        hit = next((r for r in reversed(regions) if r.rect.contains(event.x, event.y)), None)
+        if hit is None:
+            return False
+        x, y = event.x - hit.rect.x, event.y - hit.rect.y
+        if action == MouseAction.SCROLL and hit.on_scroll:
+            hit.on_scroll(event.scroll)
+        elif action == MouseAction.MOVE and hit.on_hover:
+            hit.on_hover(x, y)
+        elif action == MouseAction.PRESS:
+            if hit.on_click:
+                hit.on_click(x, y, event.button.value)
+            if hit.on_drag and event.button == MouseButton.LEFT:
+                self._held = hit
+                hit.on_drag(x, y, "start")
+        return True
 
 
 @dataclass(slots=True)
@@ -627,6 +676,89 @@ class Container:
             lambda s: w.draw_text_input(s, replace(options, focused=options.focused or focused)),
         )
 
+    def slider(
+        self, options: w.SliderOptions, on_change: Callable[[float], None] | None = None,
+        layout: Layout | None = None,
+    ):
+        """``label ━━━●─── 42``, set by a click or a drag. Feed keys through
+        :func:`~hqtui.widgets.slider_key`."""
+        focused = self.ctx.register_focus()
+
+        def draw(s: Surface) -> None:
+            w.draw_slider(s, replace(options, focused=options.focused or focused))
+            if on_change is None or options.disabled:
+                return
+
+            def on_drag(x: int, y: int, phase: str) -> None:
+                if phase != "end":
+                    on_change(w.slider_value_at(x, s.width, options))
+
+            self.ctx.hit(HitRegion(rect=s.hit_rect(), on_drag=on_drag))
+
+        return self._add(self._leaf(layout or Layout(), 1), draw)
+
+    def choices(
+        self, options: w.ChoicesOptions,
+        on_change: Callable[[w.ChoiceState], None] | None = None,
+        layout: Layout | None = None,
+    ):
+        """Radio buttons, or checkboxes with ``multiple``. Feed keys through
+        :func:`~hqtui.widgets.choice_key`."""
+        focused = self.ctx.register_focus()
+
+        def draw(s: Surface) -> None:
+            w.draw_choices(s, replace(options, focused=options.focused or focused))
+            if on_change is None:
+                return
+            offset = w.choices_offset(s.height, options)
+
+            def on_click(x: int, y: int, button: str) -> None:
+                on_change(
+                    w.choice_click(options.state, offset + y, options.items, options.multiple)
+                )
+
+            self.ctx.hit(HitRegion(rect=s.hit_rect(), on_click=on_click))
+
+        return self._add(self._leaf(layout or Layout(), len(options.items)), draw)
+
+    def text_area(self, options: w.TextAreaOptions, layout: Layout | None = None):
+        """Several lines of text with a caret. Feed keys through
+        :func:`~hqtui.widgets.edit_text_area`."""
+        focused = self.ctx.register_focus()
+        return self._add(
+            self._filling(layout or Layout()),
+            lambda s: w.draw_text_area(s, replace(options, focused=options.focused or focused)),
+        )
+
+    def markdown(
+        self, source: str, options: w.ScrollAreaOptions | None = None,
+        handlers: ScrollHandlers | None = None, layout: Layout | None = None,
+    ):
+        """Markdown, scrolled by ``options.offset`` lines, or pinned to its end
+        with ``stick_to_end``."""
+        o = options or w.ScrollAreaOptions()
+
+        def draw(s: Surface) -> None:
+            # A column short of the edge, so a scrollbar never covers the last
+            # letter.
+            lines = markdown_lines(source, max(1, s.width - 1), self.theme)
+            w.draw_scroll_area(s, replace(o, lines=lines))
+            self._attach_scroll(s, handlers or ScrollHandlers())
+
+        return self._add(self._filling(layout or Layout()), draw)
+
+    def scroll_area(
+        self, options: w.ScrollAreaOptions, handlers: ScrollHandlers | None = None,
+        layout: Layout | None = None,
+    ):
+        """A window onto lines you have wrapped yourself."""
+
+        def draw(s: Surface) -> None:
+            w.draw_scroll_area(s, options)
+            self._attach_scroll(s, handlers or ScrollHandlers())
+
+        return self._add(self._constraint(layout or Layout(), "fill", len(options.lines)), draw)
+
     def tabs(
         self, options: w.TabsOptions, on_select: Callable[[int], None] | None = None,
         layout: Layout | None = None,
@@ -699,6 +831,34 @@ class Container:
                         s.char(col, row, value, Style(fg=fg))
 
         return self._add(self._filling(layout or Layout()), draw)
+
+    def pixels(self, fn: Callable[[PixelCanvas], None], layout: Layout | None = None):
+        """Full-color pixels, two to a cell, sized to the region."""
+
+        def draw(s: Surface) -> None:
+            canvas = PixelCanvas(s.width, s.height * 2)
+            fn(canvas)
+            draw_pixels(s, canvas)
+
+        return self._add(self._filling(layout or Layout()), draw)
+
+    def shader(
+        self, shader: Shader, time: float | None = None, layout: Layout | None = None
+    ):
+        """A color for every pixel, from a function of where it is and the
+        seconds since the app started. It keeps asking for frames; pass
+        ``time`` to run the clock yourself."""
+        if time is None:
+            self.ctx.invalidate()
+            time = self.ctx.elapsed
+        return self._add(
+            self._filling(layout or Layout()), lambda s: draw_shader(s, time, shader)
+        )
+
+    def image(self, image: PixelImage, layout: Layout | None = None):
+        """A picture, scaled to fit with its shape kept. Works in any truecolor
+        terminal."""
+        return self.pixels(lambda canvas: canvas.image(image), layout)
 
     def responsive(self, breakpoints: Mapping[int, Callable[["Container"], None]]):
         """Pick a layout by available width.

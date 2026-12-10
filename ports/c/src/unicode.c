@@ -130,3 +130,11 @@ size_t hq_text_width_n(const char *s,size_t n) {
     return w;
 }
 size_t hq_text_width(const char *s) { return s ? hq_text_width_n(s,strlen(s)):0; }
+int hq_next_cluster(const char *s,size_t n,size_t *offset,size_t *start,size_t *bytes,int *width) {
+    hq_grapheme g;
+    if(!s || !offset || !hq_next_grapheme(s,n,offset,&g)) return 0;
+    if(start) *start=(size_t)(g.start-s);
+    if(bytes) *bytes=g.bytes;
+    if(width) *width=g.width;
+    return 1;
+}

@@ -46,6 +46,22 @@ from .chart import (
     domain_of,
     plot_points,
 )
+from .pixels import (
+    Body,
+    Hit,
+    MapPoint,
+    PixelCanvas,
+    PixelImage,
+    Shader,
+    Sprite,
+    Tile,
+    Tilemap,
+    create_sprite,
+    draw_pixels,
+    draw_shader,
+    draw_sprite,
+    overlaps,
+)
 from .plot import (
     BarOptions,
     BarStyle,
@@ -91,6 +107,8 @@ __all__ = [
     "Point",
     "domain_of",
     "plot_points",
+    "Body", "Hit", "MapPoint", "PixelCanvas", "PixelImage", "Shader", "Sprite", "Tile",
+    "Tilemap", "create_sprite", "draw_pixels", "draw_shader", "draw_sprite", "overlaps",
     "ASCII_RAMP", "BarOptions", "BarStyle", "BrailleCanvas", "DonutOptions",
     "DonutSegment", "FillMode", "GaugeOptions", "HORIZONTAL_EIGHTHS",
     "HistogramOptions", "PlotOptions", "QUADRANTS", "SHADES", "Series",

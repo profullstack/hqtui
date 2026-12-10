@@ -7,11 +7,28 @@ pub const canvas_mod = @import("graphics/canvas.zig");
 pub const world = @import("graphics/world.zig");
 pub const world_data = @import("graphics/world_data.zig");
 pub const chart_mod = @import("graphics/chart.zig");
+pub const pixels = @import("graphics/pixels.zig");
 pub const plot_mod = @import("graphics/plot.zig");
 
 pub const BrailleCanvas = braille.BrailleCanvas;
 pub const FillMode = blocks.FillMode;
 pub const Point = braille.Point;
+
+pub const Box = pixels.Box;
+pub const Hit = pixels.Hit;
+pub const PaletteColor = pixels.PaletteColor;
+pub const PixelCanvas = pixels.PixelCanvas;
+pub const PixelImage = pixels.PixelImage;
+pub const Shader = pixels.Shader;
+pub const ShaderPoint = pixels.ShaderPoint;
+pub const Sprite = pixels.Sprite;
+pub const Tile = pixels.Tile;
+pub const Tilemap = pixels.Tilemap;
+pub const createSprite = pixels.createSprite;
+pub const drawPixels = pixels.drawPixels;
+pub const drawShader = pixels.drawShader;
+pub const drawSprite = pixels.drawSprite;
+pub const overlaps = pixels.overlaps;
 
 pub const bestMode = blocks.bestMode;
 pub const clamp01 = blocks.clamp01;

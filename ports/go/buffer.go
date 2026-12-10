@@ -182,7 +182,12 @@ func (b *FrameBuffer) SetCell(x, y int, value Cell, s Style) int {
 		}
 	}
 	if w < 1 {
-		return 1
+		w = 1
+	}
+	// Overwriting the lead of a wide char would orphan its tail, and the
+	// next write there would blank this one.
+	if x+w < b.Width && b.Chars[i+w] == Continuation {
+		b.Chars[i+w] = 32
 	}
 	return w
 }

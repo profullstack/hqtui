@@ -20,3 +20,16 @@ by default; add `--interactive` to run it, then press q to quit.
 
 Package metadata is provided for future distribution; this new binding has not
 been published to its language package registry yet.
+
+## Kit
+
+Widgets for forms and reading (slider, choices, text area, Markdown, scroll
+area, pixels), and the pure functions that go with them: what a key does to a
+control, fuzzy filtering, and Markdown as lines. Fields and functions are in the
+[protocol](../bindings/PROTOCOL.md).
+
+```perl
+$ui->slider(40, label=>'Volume');
+$ui->markdown('Some **bold** text', size=>3);
+Hqtui::fuzzy_filter(['docs', 'src/main.ts'], 'main'); # ['src/main.ts']
+```

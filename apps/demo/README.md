@@ -160,9 +160,18 @@ The idea and the feature set are [ram](https://github.com/cesarferreira/ram) by
 Cesar Ferreira.
 
 ### gallery
-Small apps that show off the library, listed by `hqtui-demo gallery` and run by
-name: `desktop` (overlapping windows to drag about) and `graph` (a dependency
-graph on springs).
+Sixteen small apps that show off the library, listed by `hqtui-demo gallery` and
+run by name, for example `hqtui-demo globe`:
+
+| | |
+|---|---|
+| Pictures | `fireworks` `koi` `globe` `ink` `radar` |
+| Games | `shooter` `runner` |
+| Interactive | `desktop` `graph` `rollout` `ridgeline` `trace` |
+| Tools | `assistant` `logs` `finder` `deploy` |
+
+The list was inspired by the examples of [vercel-labs/tui](https://tui-sdk.dev/docs/examples);
+the code is our own.
 
 ### graphics, themes, input, stress
 Braille vs block vs ASCII rendering, all nine themes side by side, a keyboard and

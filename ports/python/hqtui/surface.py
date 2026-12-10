@@ -8,11 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import NamedTuple
+from typing import NamedTuple, Sequence
 
 from .buffer import Attrs, FrameBuffer, NO_STYLE, Style
 from .color import Color
 from .layout import Rect
+from .richtext import Span, fit_spans, span_style, span_width, truncate_spans
 from .theme import Theme
 from .unicode import Align, fit, graphemes, string_width, truncate
 
@@ -262,6 +263,38 @@ class Surface:
                 self.buffer.set_cell(cx, ay, g.value, style)
             cx += g.width
             written += g.width
+        return written
+
+    def spans(
+        self, x: int, y: int, line: Sequence[Span], options: TextOptions = TextOptions()
+    ) -> int:
+        """Draw styled text at local (x, y); ``options`` fills in what the
+        spans leave unset. Returns columns written."""
+        ay = self.rect.y + y
+        if ay < self.clip.y or ay >= self.clip.y + self.clip.height:
+            return 0
+        room = max(0, self.width - x)
+        limit = room if options.max_width is None else min(options.max_width, room)
+        if limit <= 0:
+            return 0
+
+        content = list(line)
+        if options.ellipsis and span_width(content) > limit:
+            content = truncate_spans(content, limit)
+        if options.align != Align.LEFT:
+            content = fit_spans(content, limit, options.align)
+
+        base = options.style
+        cx, written = self.rect.x + x, 0
+        for span in content:
+            style = span_style(span, base)
+            for g in graphemes(span.text):
+                if written + g.width > limit:
+                    return written
+                if cx >= self.clip.x and cx + g.width <= self.clip.x + self.clip.width:
+                    self.buffer.set_cell(cx, ay, g.value, style)
+                cx += g.width
+                written += g.width
         return written
 
     def text_aligned(

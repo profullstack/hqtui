@@ -227,7 +227,13 @@ impl FrameBuffer {
                 return 1;
             }
         }
-        w.max(1)
+        let w = w.max(1);
+        // Overwriting the lead of a wide char would orphan its tail, and the
+        // next write there would blank this one.
+        if x + w < self.width && self.chars[i + w] == CONTINUATION {
+            self.chars[i + w] = 32;
+        }
+        w
     }
 
     /// Write text left to right. Returns the number of columns written.

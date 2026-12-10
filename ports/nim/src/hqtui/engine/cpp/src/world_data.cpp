@@ -348,11 +348,11 @@ const double POOL[] = {
     32.8,-16.7,31.2,-22.3,
 };
 
-struct Span {
+struct Extent {
   int at, length;
 };
 
-const Span RINGS[] = {
+const Extent RINGS[] = {
     {0,20},{20,8},{28,22},{50,24},{74,10},{84,6},{90,10},{100,6},
     {106,6},{112,6},{118,6},{124,122},{246,8},{254,48},{302,8},{310,10},
     {320,48},{368,12},{380,12},{392,6},{398,16},{414,14},{428,8},{436,8},
@@ -388,7 +388,7 @@ const Span RINGS[] = {
     {3930,22},{3952,12},
 };
 
-const Span COUNTRIES[] = {
+const Extent COUNTRIES[] = {
     {0,1},{1,1},{2,1},{3,1},{4,8},{12,2},{14,1},{15,2},
     {17,1},{18,1},{19,1},{20,1},{21,1},{22,1},{23,1},{24,1},
     {25,1},{26,1},{27,1},{28,1},{29,1},{30,1},{31,1},{32,1},
@@ -490,9 +490,9 @@ const std::vector<CountryOutline> &world_countries() {
       CountryOutline c;
       c.name = NAMES[i];
       c.iso = ISO[i];
-      const Span &cs = COUNTRIES[i];
+      const Extent &cs = COUNTRIES[i];
       for (int r = 0; r < cs.length; r++) {
-        const Span &rs = RINGS[cs.at + r];
+        const Extent &rs = RINGS[cs.at + r];
         c.rings.emplace_back(POOL + rs.at, POOL + rs.at + rs.length);
       }
       out.push_back(std::move(c));

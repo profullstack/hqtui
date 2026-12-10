@@ -208,8 +208,8 @@ function create(): Running {
   const windows = [
     open("Picture", 46, 17, 0.88, 0.1, paintPicture),
     open("Clock", 27, 13, 0.06, 0.12, paintClock),
-    open("Notes", 27, 11, 0.8, 0.94, paintNotes),
-    open("Terminal", 50, 15, 0.3, 0.72, paintTerminal),
+    open("Notes", 27, 11, 0.97, 0.94, paintNotes),
+    open("Terminal", 48, 12, 0.2, 0.94, paintTerminal),
   ];
   let width = 0;
   let height = 0;

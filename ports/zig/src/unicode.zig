@@ -567,7 +567,7 @@ pub fn fit(out: []u8, text: []const u8, width: usize, alignment: Align) []u8 {
 
 /// JavaScript's `\s`, which is not quite Zig's whitespace: it excludes U+0085
 /// and includes U+FEFF.
-fn isJsSpace(cp: u32) bool {
+pub fn isJsSpace(cp: u32) bool {
     return switch (cp) {
         0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0,
         0x1680,
@@ -578,7 +578,84 @@ fn isJsSpace(cp: u32) bool {
     };
 }
 
-fn trimEnd(text: []const u8) []const u8 {
+/// The codepoint at byte `i`, and how many bytes it takes. A byte that is not
+/// UTF-8 is one codepoint past the end of Unicode, equal only to itself.
+pub fn codepointAt(text: []const u8, i: usize) struct { cp: u32, len: usize } {
+    const bad = 0x11_0000 + @as(u32, text[i]);
+    const len = std.unicode.utf8ByteSequenceLength(text[i]) catch return .{ .cp = bad, .len = 1 };
+    if (i + len > text.len) return .{ .cp = bad, .len = 1 };
+    const cp = std.unicode.utf8Decode(text[i..][0..len]) catch return .{ .cp = bad, .len = 1 };
+    return .{ .cp = cp, .len = len };
+}
+
+/// How many bytes of whitespace start at `i`: 0 when it is not whitespace.
+pub fn spaceLen(text: []const u8, i: usize) usize {
+    if (i >= text.len) return 0;
+    const c = codepointAt(text, i);
+    return if (isJsSpace(c.cp)) c.len else 0;
+}
+
+/// How many bytes of whitespace end at `i`: 0 when it is not whitespace.
+pub fn spaceLenBefore(text: []const u8, i: usize) usize {
+    if (i == 0) return 0;
+    var start = i - 1;
+    while (start > 0 and i - start < 4 and (text[start] & 0xc0) == 0x80) start -= 1;
+    const len = spaceLen(text, start);
+    return if (start + len == i) len else 0;
+}
+
+/// Lowercase, for the scripts people search in: Latin, Greek, Cyrillic,
+/// Armenian and fullwidth. One codepoint in, one out, taking the same number of
+/// bytes, so an offset into lowered text is an offset into the original. That
+/// is also why "İ", which lowers to two, stays as it is.
+pub fn lower(cp: u32) u32 {
+    return switch (cp) {
+        'A'...'Z', 0xc0...0xd6, 0xd8...0xde => cp + 32,
+        0x130 => cp,
+        0x178 => 0xff,
+        0x139...0x148, 0x179...0x17e => cp + (cp & 1),
+        0x100...0x12f, 0x132...0x137, 0x14a...0x177 => cp | 1,
+        0x386 => 0x3ac,
+        0x388...0x38a => cp + 37,
+        0x38c => 0x3cc,
+        0x38e, 0x38f => cp + 63,
+        0x391...0x3a1, 0x3a3...0x3ab, 0x410...0x42f => cp + 32,
+        0x400...0x40f => cp + 80,
+        0x460...0x481, 0x48a...0x4bf, 0x4d0...0x52f => cp | 1,
+        0x531...0x556 => cp + 48,
+        0x1e00...0x1e95, 0x1ea0...0x1eff => cp | 1,
+        0xff21...0xff3a => cp + 32,
+        else => cp,
+    };
+}
+
+/// `lower` over a string. The caller owns the result.
+pub fn lowerAlloc(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
+    const out = try allocator.dupe(u8, text);
+    var i: usize = 0;
+    while (i < out.len) {
+        const c = codepointAt(out, i);
+        if (c.cp < 0x11_0000) _ = std.unicode.utf8Encode(@intCast(lower(c.cp)), out[i..][0..c.len]) catch {};
+        i += c.len;
+    }
+    return out;
+}
+
+/// Does `text` start with `prefix`, which is lowercase already, whatever the
+/// case of `text`?
+pub fn startsWithFold(text: []const u8, prefix: []const u8) bool {
+    if (prefix.len > text.len) return false;
+    var i: usize = 0;
+    while (i < prefix.len) {
+        const a = codepointAt(text, i);
+        const b = codepointAt(prefix, i);
+        if (lower(a.cp) != b.cp or a.len != b.len) return false;
+        i += a.len;
+    }
+    return true;
+}
+
+pub fn trimEnd(text: []const u8) []const u8 {
     var end = text.len;
     while (end > 0) {
         var start = end - 1;
@@ -726,8 +803,12 @@ fn splitKeepingWhitespace(text: []const u8) WhitespaceSplitter {
 /// It only matters in one place — whether a key name is long enough to carry a
 /// shift modifier — but matching it exactly costs nothing.
 pub fn utf16Length(text: []const u8) usize {
-    var it = std.unicode.Utf8Iterator{ .bytes = text, .i = 0 };
+    var i: usize = 0;
     var n: usize = 0;
-    while (it.nextCodepoint()) |cp| n += if (cp > 0xffff) @as(usize, 2) else 1;
+    while (i < text.len) {
+        const c = codepointAt(text, i);
+        n += if (c.cp > 0xffff and c.cp < 0x11_0000) @as(usize, 2) else 1;
+        i += c.len;
+    }
     return n;
 }

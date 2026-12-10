@@ -49,6 +49,15 @@ PHP_FUNCTION(hqtui_bridge) {
       RETURN_THROWS();
     RETURN_LONG(hqb_demo(Z_STRVAL(args[0]), Z_STRLEN(args[0])));
   }
+  if (!strcmp(operation, "hqb_kit")) {
+    if (!is_string_arg(args, count, 0) || !is_string_arg(args, count, 1))
+      RETURN_THROWS();
+    const char *result =
+        hqb_kit(Z_STRVAL(args[0]), Z_STRVAL(args[1]), Z_STRLEN(args[1]));
+    if (!result)
+      RETURN_NULL();
+    RETURN_STRING(result);
+  }
   if (!strcmp(operation, "hqb_create")) {
     if (!is_int_arg(args, count, 0) || !is_int_arg(args, count, 1) ||
         !is_string_arg(args, count, 2))

@@ -9,8 +9,8 @@ const SURGE = 2;
 const DRAIN = 0.55;
 const START = 0.8;
 /** Where each pod stands on its node, as a share of the node's side. */
-const SPOTS = [[0.08, 0.08], [0.54, 0.08], [0.08, 0.54], [0.54, 0.54]];
-const POD = 0.38;
+const SPOTS = [[0.08, 0.08], [0.58, 0.08], [0.08, 0.58], [0.58, 0.58]];
+const POD = 0.34;
 
 interface Pod {
   version: number;
@@ -164,7 +164,7 @@ function create(random: () => number): Running {
   const drawCluster = (s: Surface, time: number): void => {
     const { theme } = s;
     const canvas = new PixelCanvas(s.width, s.height * 2);
-    const pitch = 1.22;
+    const pitch = 1.26;
     const floor = pitch * 2 + 1;
     const unit = Math.min(canvas.width / (floor * 2 + 0.4), canvas.height / (floor + 1.35));
     if (unit < 1.5) return;
@@ -179,7 +179,7 @@ function create(random: () => number): Running {
         block(canvas, view, x + 0.04, y + 0.04, 1, -unit * 0.16, 0.5, mix(theme.background, theme.foreground, 0.03));
         block(canvas, view, x, y, 1, z - unit * 0.12, unit * 0.14, slab);
         node.pods.forEach((pod, i) => {
-          const tall = Math.max(0, pod.height.value) * unit * 0.46;
+          const tall = Math.max(0, pod.height.value) * unit * 0.32;
           if (tall > 0.6) block(canvas, view, x + SPOTS[i][0], y + SPOTS[i][1], POD, z + unit * 0.02, tall, podColor(theme, pod, time));
         });
       }

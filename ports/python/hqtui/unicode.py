@@ -26,6 +26,7 @@ __all__ = [
     "cell_text",
     "cell_width",
     "char_width",
+    "clusters",
     "fit",
     "graphemes",
     "intern_cluster",
@@ -364,6 +365,36 @@ def graphemes(text: str) -> list[Grapheme]:
         else:
             out.append(Grapheme(cp, width))
         i += size
+    return out
+
+
+def clusters(text: str) -> list[str]:
+    """Split text into user-perceived characters, dropping nothing.
+
+    :func:`graphemes` leaves out what cannot be drawn, so a caret counted from
+    its result would lose track of where in the string it is. The pieces here
+    always join back into ``text``.
+    """
+    out: list[str] = []
+    for ch in text:
+        cp = ord(ch)
+        if out:
+            last = out[-1]
+            base, tail = ord(last[0]), ord(last[-1])
+            pictographic = _in_ranges(base, _PICT_LO, _PICT_HI)
+            if (
+                (
+                    char_width(cp) == 0
+                    and not is_unsafe_codepoint(cp)
+                    and not is_unsafe_codepoint(tail)
+                )
+                or (pictographic and (_is_tone_modifier(cp) or _is_tag(cp)))
+                or (pictographic and tail == _ZWJ and _in_ranges(cp, _PICT_LO, _PICT_HI))
+                or (_is_regional(cp) and len(last) == 1 and _is_regional(base))
+            ):
+                out[-1] = last + ch
+                continue
+        out.append(ch)
     return out
 
 

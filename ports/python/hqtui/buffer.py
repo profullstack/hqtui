@@ -159,7 +159,12 @@ class FrameBuffer:
                 # the row.
                 self.chars[i] = 32
                 return 1
-        return max(1, w)
+        w = max(1, w)
+        # Overwriting the lead of a wide char would orphan its tail, and the
+        # next write there would blank this one.
+        if x + w < self.width and self.chars[i + w] == CONTINUATION:
+            self.chars[i + w] = 32
+        return w
 
     def write(
         self, x: int, y: int, text: str, style: Style = NO_STYLE, max_width: int = _INFINITY

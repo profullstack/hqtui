@@ -41,3 +41,24 @@ suite "Nim binding":
     var second = move(first)
     expect HqtuiError: discard first.render()
     second.close()
+  test "kit widgets and functions":
+    var scene = newScene(30, 9)
+    let ui = newUI()
+    ui.slider(5, %*{"max": 10, "label": "vol"})
+    ui.choices(%*["One", "Two"], %*{"chosen": [1]})
+    ui.textArea("typed", %*{"size": 1})
+    ui.markdown("# Title", %*{"size": 1})
+    ui.scrollArea(markdownLines("some **bold** 世界", 20), %*{"size": 1})
+    ui.pixels(2, %*[0xff0000, "#00ff00", nil, "primary"])
+    scene.set(ui)
+    let text = scene.render()
+    for part in ["vol ━", "( ) One", "(●) Two", " typed", "Title", "some bold 世界", "▀"]:
+      check part in text
+    scene.close()
+    check fuzzyFilter(["docs", "src/main.ts"], "main") == @["src/main.ts"]
+    check sliderKey(4, "up", %*{"step": 2}).getFloat == 6
+    check sliderKey(4, "z").kind == JNull
+    check choiceKey(%*["a", "b"], "down", %*{"index": 0})["chosen"] == %*[1]
+    check textAreaKey("日本", 1, "enter", 9) == %*{"value": "日\n本", "cursor": 2}
+    check textAreaInsert("ab", 1, "x")["value"].getStr == "axb"
+    expect HqtuiError: discard kit("missing", %*{})
