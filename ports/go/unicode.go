@@ -300,6 +300,17 @@ type Grapheme struct {
 // a column.
 func Graphemes(text string) []Grapheme {
 	out := make([]Grapheme, 0, len(text))
+	eachCluster(text, func(_, _ int, g Grapheme) {
+		if g.Width > 0 {
+			out = append(out, g)
+		}
+	})
+	return out
+}
+
+// eachCluster visits every piece of text Graphemes would look at, with the
+// bytes it spans. One that paints no column has a width of zero.
+func eachCluster(text string, visit func(start, end int, g Grapheme)) {
 	i := 0
 	for i < len(text) {
 		cp, size := utf8.DecodeRuneInString(text[i:])
@@ -311,6 +322,7 @@ func Graphemes(text string) []Grapheme {
 		// zero-width, so testing the width first means printable text never
 		// pays for this check.
 		if width == 0 && IsUnsafeCodepoint(cp) {
+			visit(i, i+size, Grapheme{})
 			i += size
 			continue
 		}
@@ -362,21 +374,21 @@ func Graphemes(text string) []Grapheme {
 			parts++
 		}
 
+		g := Grapheme{Value: Cell(cp), Width: width}
 		switch {
 		case width == 0:
 			// A zero-width base: a combining mark with nothing to combine with,
 			// or a stray ZWJ. It paints no column, so handing it one would walk
 			// the cursor ahead of the screen. Drop it, and what it absorbed.
+			g = Grapheme{}
 		case clusterEnd >= 0:
 			// The width comes from the stored cell, the number the buffer uses.
 			value := InternCluster(text[i:clusterEnd])
-			out = append(out, Grapheme{Value: value, Width: CellWidth(value)})
-		default:
-			out = append(out, Grapheme{Value: Cell(cp), Width: width})
+			g = Grapheme{Value: value, Width: CellWidth(value)}
 		}
+		visit(i, i+size, g)
 		i += size
 	}
-	return out
 }
 
 // StringWidth is the display width of a string in terminal columns.

@@ -92,6 +92,7 @@ type App struct {
 	focusCount   int
 	focusActions []func()
 	hits         []HitRegion
+	pointer      PointerCapture
 
 	keyHandlers    []func(InputEvent)
 	mouseHandlers  []func(InputEvent)
@@ -345,28 +346,8 @@ func (a *App) handleInput(event InputEvent) {
 }
 
 func (a *App) dispatchMouse(event InputEvent) {
-	// Later regions are drawn on top, so hit-test in reverse.
-	for i := len(a.hits) - 1; i >= 0; i-- {
-		hit := a.hits[i]
-		if !hit.Rect.Contains(event.X, event.Y) {
-			continue
-		}
-		switch event.Action {
-		case MouseScroll:
-			if hit.OnScroll != nil {
-				hit.OnScroll(event.Scroll)
-			}
-		case MousePress:
-			if hit.OnClick != nil {
-				hit.OnClick(event.X-hit.Rect.X, event.Y-hit.Rect.Y, event.Button.String())
-			}
-		case MouseMove:
-			if hit.OnHover != nil {
-				hit.OnHover(event.X-hit.Rect.X, event.Y-hit.Rect.Y)
-			}
-		}
+	if a.pointer.Dispatch(a.hits, event) {
 		a.dirty = true
-		return
 	}
 }
 

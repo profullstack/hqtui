@@ -99,6 +99,39 @@ go run ./examples/dashboard-mini   # small library example
 go run ./examples/screenshot   # renders to stdout, no TTY needed
 ```
 
+## Kit
+
+What an app needs once it is past its first screen. All of it is state you own
+and functions you call.
+
+| | |
+|---|---|
+| Motion | `Spring`, `Transition`, `Easing`, and `FixedStep` for a game's clock |
+| Finding | `FindMatch`, `HighlightMatches`, `FuzzyFilter`, and `LineFilter` for a million lines |
+| Keys | `Keymap`: named bindings, scopes, and the help text for free |
+| Text | `MarkdownLines`, for documents and for messages still arriving; `SpanLine` for your own |
+| Pixels | `PixelCanvas`, shaders, sprites and tilemaps: two full-color pixels to a cell |
+| Forms | slider, choices, text area, scroll area |
+
+```go
+volume, note := 40.0, hqtui.TextEdit{}
+
+app.OnKey(func(e hqtui.InputEvent) {
+	// 37 is hqtui.TextAreaWidth of where it is drawn.
+	if next, ok := hqtui.EditTextArea(note, e, 37); ok {
+		note = next
+	}
+})
+app.Render(func(f hqtui.RenderArgs) {
+	f.UI.Slider(hqtui.SliderOptions{Label: "Volume", Value: volume},
+		func(v float64) { volume = v }) // a click or a drag
+	f.UI.TextArea(hqtui.TextAreaOptions{Value: note.Value, Cursor: &note.Cursor})
+	f.UI.Markdown("# Hello\n**bold** and `code`", hqtui.ScrollAreaOptions{}, hqtui.ScrollHandlers{})
+})
+```
+
+Carets and matches are byte offsets, so they slice the strings they came from.
+
 ## Testing without a terminal
 
 ```go

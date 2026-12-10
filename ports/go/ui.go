@@ -20,6 +20,70 @@ type HitRegion struct {
 	// OnClick receives coordinates local to the region, and the button name.
 	OnClick func(x, y int, button string)
 	OnHover func(x, y int)
+	// OnDrag means the left button went down in here and is being dragged. The
+	// region keeps the pointer until it is let go, wherever it goes meanwhile,
+	// so x and y (local to the region) can be negative or past its edges.
+	OnDrag func(x, y int, phase DragPhase)
+}
+
+// DragPhase is where a drag is up to.
+type DragPhase int
+
+const (
+	DragStart DragPhase = iota
+	DragMove
+	DragEnd
+)
+
+// dispatchHit hands a mouse event to the region under it, which is returned.
+func dispatchHit(regions []HitRegion, event InputEvent) *HitRegion {
+	// Later regions are drawn on top, so hit-test in reverse.
+	for i := len(regions) - 1; i >= 0; i-- {
+		hit := &regions[i]
+		if !hit.Rect.Contains(event.X, event.Y) {
+			continue
+		}
+		x, y := event.X-hit.Rect.X, event.Y-hit.Rect.Y
+		switch {
+		case event.Action == MouseScroll && hit.OnScroll != nil:
+			hit.OnScroll(event.Scroll)
+		case event.Action == MousePress && hit.OnClick != nil:
+			hit.OnClick(x, y, event.Button.String())
+		case event.Action == MouseMove && hit.OnHover != nil:
+			hit.OnHover(x, y)
+		}
+		return hit
+	}
+	return nil
+}
+
+// PointerCapture sends mouse events to regions. It remembers which one the
+// button went down in, and sends that one every move until the button comes up.
+// The app does this for you.
+type PointerCapture struct {
+	held *HitRegion
+}
+
+// Dispatch reports whether any region took the event.
+func (p *PointerCapture) Dispatch(regions []HitRegion, event InputEvent) bool {
+	if held := p.held; held != nil && (event.Action == MouseDrag || event.Action == MouseRelease) {
+		phase := DragMove
+		if event.Action == MouseRelease {
+			phase = DragEnd
+			p.held = nil
+		}
+		held.OnDrag(event.X-held.Rect.X, event.Y-held.Rect.Y, phase)
+		return true
+	}
+	hit := dispatchHit(regions, event)
+	if event.Action == MousePress {
+		p.held = nil
+		if hit != nil && hit.OnDrag != nil && event.Button == ButtonLeft {
+			p.held = hit
+			hit.OnDrag(event.X-hit.Rect.X, event.Y-hit.Rect.Y, DragStart)
+		}
+	}
+	return hit != nil
 }
 
 // ScrollHandlers are the mouse behaviour shared by every scrollable widget.
@@ -633,6 +697,82 @@ func (c *Container) TextInput(o TextInputOptions, layout ...Layout) *Container {
 	})
 }
 
+// Slider draws `label ━━━●─── 42`, set by a click or a drag. Feed keys through
+// SliderKey.
+func (c *Container) Slider(o SliderOptions, onChange func(value float64), layout ...Layout) *Container {
+	focus := c.ctx.registerFocus(nil)
+	return c.add(c.leaf(firstLayout(layout), 1), func(s Surface) {
+		opts := o
+		if !opts.Focused {
+			opts.Focused = focus.Focused
+		}
+		DrawSlider(s, opts)
+		if onChange == nil || o.Disabled {
+			return
+		}
+		c.ctx.hit(HitRegion{Rect: s.HitRect(), OnDrag: func(x, _ int, phase DragPhase) {
+			if phase != DragEnd {
+				onChange(SliderValueAt(x, s.Width(), o))
+			}
+		}})
+	})
+}
+
+// Choices draws radio buttons, or checkboxes with Multiple. Feed keys through
+// ChoiceKey.
+func (c *Container) Choices(o ChoicesOptions, onChange func(state ChoiceState), layout ...Layout) *Container {
+	focus := c.ctx.registerFocus(nil)
+	return c.add(c.leaf(firstLayout(layout), len(o.Items)), func(s Surface) {
+		opts := o
+		if !opts.Focused {
+			opts.Focused = focus.Focused
+		}
+		DrawChoices(s, opts)
+		if onChange == nil {
+			return
+		}
+		offset := ChoicesOffset(s.Height(), o)
+		c.ctx.hit(HitRegion{Rect: s.HitRect(), OnClick: func(_, y int, _ string) {
+			onChange(ChoiceClick(o.State, offset+y, o.Items, o.ChoiceOptions))
+		}})
+	})
+}
+
+// TextArea is several lines of text with a caret. Feed keys through
+// EditTextArea.
+func (c *Container) TextArea(o TextAreaOptions, layout ...Layout) *Container {
+	focus := c.ctx.registerFocus(nil)
+	return c.add(c.filling(firstLayout(layout)), func(s Surface) {
+		opts := o
+		if !opts.Focused {
+			opts.Focused = focus.Focused
+		}
+		DrawTextArea(s, opts)
+	})
+}
+
+// Markdown draws a document, scrolled by Offset lines, or pinned to its end
+// with StickToEnd. The options' Lines are ignored.
+func (c *Container) Markdown(source string, o ScrollAreaOptions, h ScrollHandlers, layout ...Layout) *Container {
+	return c.add(c.filling(firstLayout(layout)), func(s Surface) {
+		opts := o
+		// A column short of the edge, so a scrollbar never covers the last
+		// letter.
+		opts.Lines = MarkdownLines(source, max(1, s.Width()-1), s.Theme)
+		DrawScrollArea(s, opts)
+		c.attachScroll(s, h, 0)
+	})
+}
+
+// ScrollArea is a window onto lines you have wrapped yourself.
+func (c *Container) ScrollArea(o ScrollAreaOptions, h ScrollHandlers, layout ...Layout) *Container {
+	intrinsic := len(o.Lines)
+	return c.add(c.constraintOfLayout(firstLayout(layout), Fill(), &intrinsic), func(s Surface) {
+		DrawScrollArea(s, o)
+		c.attachScroll(s, h, 0)
+	})
+}
+
 func (c *Container) Tabs(o TabsOptions, onSelect func(index int), layout ...Layout) *Container {
 	return c.add(c.leaf(firstLayout(layout), 1), func(s Surface) {
 		DrawTabs(s, o)
@@ -706,6 +846,36 @@ func (c *Container) Canvas(color *Color, fn func(*BrailleCanvas, Surface), layou
 			}
 		}
 	})
+}
+
+// Pixels gives a full-color canvas sized to the region, two pixels to a cell.
+func (c *Container) Pixels(fn func(*PixelCanvas), layout ...Layout) *Container {
+	return c.add(c.filling(firstLayout(layout)), func(s Surface) {
+		canvas := NewPixelCanvas(s.Width(), s.Height()*2)
+		fn(canvas)
+		DrawPixels(s, canvas, 0, 0)
+	})
+}
+
+// Shader colors every pixel with a function of where it is and the seconds
+// since the app started. It keeps asking for frames; pass a time to run the
+// clock yourself.
+func (c *Container) Shader(shader Shader, time *float64, layout ...Layout) *Container {
+	seconds := c.ctx.elapsed.Seconds()
+	if time != nil {
+		seconds = *time
+	} else {
+		c.ctx.invalidate()
+	}
+	return c.Draw(func(s Surface) { DrawShader(s, seconds, shader) }, layout...)
+}
+
+// Image is a picture, scaled to fit with its shape kept. It works in any
+// truecolor terminal.
+func (c *Container) Image(image PixelImage, layout ...Layout) *Container {
+	return c.Pixels(func(canvas *PixelCanvas) {
+		canvas.Image(image, 0, 0, float64(canvas.Width), float64(canvas.Height))
+	}, layout...)
 }
 
 // Responsive picks a layout by available width. Breakpoints are minimum widths;
