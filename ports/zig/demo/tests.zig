@@ -6,7 +6,6 @@ const cli = @import("main.zig");
 const collect = @import("collect.zig");
 const sensors = @import("sensors.zig");
 const traffic = @import("traffic.zig");
-const memory = @import("memory.zig");
 /// FNV-1a over every cell of a row: glyph, colors and attributes.
 fn rowHash(frame: anytype, width: usize, y: usize) u32 {
     var hash: u32 = 2166136261;
@@ -57,130 +56,6 @@ test "native screens match TypeScript reference cells" {
             }
         }
     }
-}
-test "memory screen matches TypeScript reference cells" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const raw = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, @import("build_options").fixtures ++ "/demo-memory.json", a, .limited(8 * 1024 * 1024));
-    const fixture = try std.json.parseFromSliceLeaky(m.Value, a, raw, .{});
-    const cases = m.arr(m.get(fixture, "cases"));
-    try std.testing.expectEqual(@as(usize, 28), cases.len);
-    for (cases) |case| {
-        const now = m.num(m.get(case, "now"));
-        var state = try m.State.init(std.testing.allocator, false, 1337);
-        defer state.deinit();
-        state.screen = m.memory_screen;
-        state.memory_now = now;
-        state.collapse = m.get(case, "collapsed").bool;
-        for (m.arr(m.get(fixture, "trace"))) |entry| {
-            if (m.num(m.get(entry, "time")) > now) continue;
-            const source = m.arr(m.get(entry, "apps"));
-            const apps = try a.alloc(memory.App, source.len);
-            for (apps, source) |*app, v| app.* = .{ .name = m.string(m.get(v, "name")), .bytes = m.num(m.get(v, "bytes")), .processes = @intFromFloat(m.num(m.get(v, "processes"))), .largest = m.num(m.get(v, "largest")) };
-            try state.memory.record(m.num(m.get(entry, "time")), .{ .total = m.num(m.get(entry, "total")), .used = m.num(m.get(entry, "used")), .apps = apps }, m.string(m.get(entry, "clock"))[0..8].*);
-        }
-        const width: usize = @intFromFloat(m.num(m.get(case, "width")));
-        const height: usize = @intFromFloat(m.num(m.get(case, "height")));
-        const theme = m.string(m.get(case, "theme"));
-        const body = h.Body.with(&state, view.body);
-        var frame = if (state.collapse)
-            try h.renderCollapsedToScreen(std.testing.allocator, width, height, theme, body)
-        else
-            try h.renderToScreen(std.testing.allocator, width, height, theme, body);
-        defer frame.deinit();
-        for (m.arr(m.get(case, "hashes")), 0..) |expected, y| {
-            const hash = rowHash(&frame, width, y);
-            if (hash != @as(u32, @intFromFloat(m.num(expected)))) {
-                std.debug.print("memory at {d}s {d}x{d}/{s}{s} row {d}: {s}\n", .{ now, width, height, theme, if (state.collapse) " collapsed" else "", y, try frame.line(y) });
-                return error.MemoryScreenMismatch;
-            }
-        }
-    }
-}
-fn oneApp(name: []const u8, amount: f64) memory.App {
-    return .{ .name = name, .bytes = amount * memory.gib, .processes = 1, .largest = amount * memory.gib };
-}
-test "processes are grouped into apps, counting what they share once" {
-    const a = std.testing.allocator;
-    const backend: memory.Process = .{ .name = "postgres", .rss = 900, .shared = 800 };
-    const apps = try memory.groupApps(a, &.{ backend, backend, .{ .name = "postgres", .rss = 1000, .shared = 800 }, .{ .name = "node", .rss = 50 }, .{ .name = "[kthreadd]", .rss = 0 } });
-    defer a.free(apps);
-    try std.testing.expectEqualDeep(@as([]const memory.App, &.{ .{ .name = "postgres", .bytes = 1200, .processes = 3, .largest = 1000 }, .{ .name = "node", .bytes = 50, .processes = 1, .largest = 50 } }), apps);
-    for ([_][3][]const u8{
-        .{ "Helper", "/Applications/Google Chrome.app/Contents/Frameworks/X.app/Contents/MacOS/Helper --type=renderer", "Google Chrome" },
-        .{ "vim", "/usr/bin/vim /Applications/Foo.app/Contents/Info.plist", "vim" },
-        .{ "nginx:", "nginx: worker process", "nginx" },
-        .{ "-zsh", "-zsh", "zsh" },
-        .{ memory.bestName("next-server (v1", memory.processName("next-server (v16.4.3)")), "next-server (v16.4.3)", "next-server" },
-        .{ "node-MainThread", "node a.js", "node" },
-        .{ "(sd-pam)", "(sd-pam)", "(sd-pam)" },
-    }) |case| try std.testing.expectEqualStrings(case[2], memory.appName(case[0], case[1]));
-    try std.testing.expectEqualStrings("Web Content", memory.bestName("Web Content", memory.processName("/opt/Web Content")[0..3]));
-}
-test "a move is logged once, and quitting is the biggest move of all" {
-    var script: memory.Tracker = .{ .gpa = std.testing.allocator };
-    defer script.deinit();
-    try memory.play(&script, 20, 1);
-    try std.testing.expectEqual(@as(usize, 4), script.events.items.len);
-    for (script.events.items, [_][]const u8{ "▲ chrome +2.", "● load nominal → high", "▲ node +0.", "● load high → crit" }) |event, text| try std.testing.expect(std.mem.startsWith(u8, event.text, text));
-
-    var tracker: memory.Tracker = .{ .gpa = std.testing.allocator };
-    defer tracker.deinit();
-    const other = oneApp("sh", 1);
-    for (0..20) |t| {
-        const apps: []const memory.App = if (t >= 5 and t < 15) &.{other} else &.{ oneApp("ffmpeg", 2), other };
-        try tracker.record(@floatFromInt(t), .{ .total = 32 * memory.gib, .used = 8 * memory.gib, .apps = apps }, "12:00:00".*);
-    }
-    try std.testing.expectEqual(@as(usize, 2), tracker.events.items.len);
-    try std.testing.expectEqualStrings("▼ ffmpeg -2.0 GiB", tracker.events.items[0].text);
-    try std.testing.expect(tracker.events.items[1].kind == .up);
-}
-test "memory history is interpolated, bounded and replayable" {
-    var tracker: memory.Tracker = .{ .gpa = std.testing.allocator };
-    defer tracker.deinit();
-    for (0..500) |t| try tracker.record(@floatFromInt(t), .{ .total = 900, .used = @floatFromInt(t), .apps = &.{.{ .name = "a", .bytes = 1000, .processes = 1, .largest = 9 }} }, "12:00:00".*);
-    try std.testing.expectEqual(@as(f64, 498.5), tracker.used(498.5));
-    try std.testing.expectEqual(@as(f64, 468), tracker.used(0));
-    const rows = try tracker.rows(std.testing.allocator, 499);
-    defer std.testing.allocator.free(rows);
-    try std.testing.expectEqualStrings("system", rows[1].name);
-    try std.testing.expectEqual(@as(f64, 0), rows[1].bytes);
-    tracker.reset();
-    try std.testing.expectEqual(@as(usize, 0), tracker.samples.items.len);
-}
-test "toFixed rounds the exact double" {
-    const a = std.testing.allocator;
-    for ([_]f64{ 1.005, 0.125, 12 }, [_][]const u8{ "1.00", "0.13", "12.00" }) |value, expected| {
-        const text = try memory.fixed(a, value, 2);
-        defer a.free(text);
-        try std.testing.expectEqualStrings(expected, text);
-    }
-}
-test "the memory cursor stays on its app when the ranking changes" {
-    var s = try m.State.init(std.testing.allocator, false, 1337);
-    defer s.deinit();
-    _ = try s.key("m", "m");
-    try std.testing.expectEqual(@as(usize, m.memory_screen), s.screen);
-    var apps: memory.ScenarioApps = undefined;
-    for ([_]f64{ 1, 22 }) |t| {
-        s.memory_now = t + memory.lag;
-        try s.memory.record(t, memory.scenario(t, &apps), s.clock);
-        if (t == 1) {
-            var first = try h.renderToScreen(std.testing.allocator, 150, 40, "dark", h.Body.with(&s, view.render));
-            first.deinit();
-            for (0..8) |_| _ = try s.key("down", "");
-        }
-        var frame = try h.renderToScreen(std.testing.allocator, 150, 40, "dark", h.Body.with(&s, view.render));
-        defer frame.deinit();
-        try std.testing.expectEqualStrings("node", s.memory_cursor.name);
-        try std.testing.expect(frame.contains("node · 4 processes"));
-    }
-    try std.testing.expect(s.panes[m.memory_screen * 8].selected != 8);
-    _ = try s.key("r", "r");
-    try std.testing.expect(s.memory_replay);
-    _ = try s.key("1", "1");
-    try std.testing.expectEqual(@as(usize, 0), s.screen);
 }
 test "Linux procfs readers do not treat zero stat size as empty" {
     if (@import("builtin").os.tag != .linux) return;

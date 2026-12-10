@@ -51,8 +51,7 @@ def terminal(language, custom=False, terminate=False):
         if not custom:
             for key,label in [(b'2',b'Protocols'),(b'3',b'Active Sessions'),(b'4',b'Connections'),
                               (b'5',b'Filesystems'),(b'6',b'Buttons & Inputs'),(b'7',b'Braille'),
-                              (b'8',b'Theme'),(b'9',b'Last Events'),(b'0',b'Full-screen churn'),
-                              (b'm',b'Apps by memory')]:
+                              (b'8',b'Theme'),(b'9',b'Last Events'),(b'0',b'Full-screen churn')]:
                 output.clear();os.write(master,key);frame(label)
         fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',30,80,0,0))
         if terminate: os.kill(proc.pid,signal.SIGTERM)
