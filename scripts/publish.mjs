@@ -311,6 +311,9 @@ export function unresolvedImports(files) {
 
     for (const match of source.matchAll(RELATIVE_IMPORT)) {
       const specifier = match[1] ?? match[2];
+      // A placeholder cannot be in a real import, only in code that writes code:
+      // the gallery's finder previews made-up files, and init scaffolds an app.
+      if (specifier.includes("${")) continue;
       const target = resolveInTarball(dir, specifier);
       const candidates = [target, `${target}.js`, `${target}/index.js`];
       if (!candidates.some((candidate) => present.has(candidate))) {
