@@ -97,7 +97,7 @@ function create(random: () => number): Running {
   /** One step of the physics, sized so the settled graph fills what it is given. */
   const step = (dt: number): void => {
     const rest = Math.sqrt((spanX * spanY) / nodes.length);
-    const charge = rest * rest * rest * 34;
+    const charge = rest * rest * rest * 15;
     nodes.forEach((a, i) => {
       for (let j = i + 1; j < nodes.length; j++) repel(a, nodes[j], charge, dt);
       // A weaker pull along the longer side, so the graph takes the screen's shape.
