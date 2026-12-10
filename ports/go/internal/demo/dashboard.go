@@ -51,6 +51,18 @@ func bytes(v float64, digits int) string {
 	}
 	return toFixed(v, digits) + " " + units[unit]
 }
+
+// toFixed is JavaScript's, for a value that is not negative. It differs from Go
+// only when the value is exactly halfway, where it rounds up and Go to even.
+func toFixed(v float64, digits int) string {
+	scale := math.Pow10(digits)
+	scaled := v * scale
+	// The second half tells a true half from a product that rounded to one.
+	if scaled-math.Floor(scaled) == .5 && math.FMA(v, scale, -scaled) == 0 {
+		v = math.Ceil(scaled) / scale
+	}
+	return strconv.FormatFloat(v, 'f', digits, 64)
+}
 func percent(v float64) string { return fmt.Sprintf("%.0f%%", math.Floor(ui.ClampRatio(v)*100+0.5)) }
 func bitRate(v float64) string {
 	v = math.Max(0, v) * 8

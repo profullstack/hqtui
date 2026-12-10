@@ -7,7 +7,6 @@ import (
 	"math"
 	"sort"
 	"strings"
-	"time"
 )
 
 //go:embed sample.json
@@ -15,9 +14,9 @@ var fixture []byte
 
 var screens = []string{"dashboard", "traffic", "sessions", "network", "services", "components", "graphics", "themes", "input", "stress", "memory"}
 
-// memoryIndex is the memory screen, which has a key of its own: digits run out
-// at ten.
-const memoryIndex = 10
+// memoryScreenIndex is the last screen. The digits are all taken by the ten
+// before it, so its key is a letter.
+const memoryScreenIndex = 10
 
 // screenKeys jump straight to each screen.
 var screenKeys = strings.Split("1234567890m", "")
@@ -149,11 +148,9 @@ type state struct {
 	fps, renderMs, slider                                                               float64
 	changedCells, outputBytes                                                           int
 	clock                                                                               string
-	// Memory screen: what it has seen, when it started, and the time it draws.
-	memory       *memoryTracker
-	memoryStart  time.Time
-	memoryNow    float64
-	memoryCursor memoryCursor
+	// Everything the memory screen has seen, and how far its story has got.
+	memory    *memoryModel
+	storyStep int
 }
 
 // panelGap is the seam between panels: zero while collapsed, so their borders
@@ -167,7 +164,8 @@ func (s *state) panelGap() int {
 }
 
 func newState(real bool, seed uint32) *state {
-	s := &state{sample: loadSample(real), real: real, seed: seed, checked: true, toggle: true, slider: .7, clock: "12:00:00", lastKey: "—", lastMouse: "—", panes: map[string]*pane{}, focused: map[int]string{}, memory: newMemoryTracker()}
+	s := &state{sample: loadSample(real), real: real, seed: seed, checked: true, toggle: true, slider: .7, clock: "12:00:00", lastKey: "—", lastMouse: "—", panes: map[string]*pane{}, focused: map[int]string{}, memory: newMemoryModel()}
+	s.restartStory(storyPrelude)
 	if !real {
 		for i := 0; i < 120; i++ {
 			s.simulate()
@@ -405,14 +403,10 @@ func (s *state) key(key, char string) bool {
 			s.editing = true
 		}
 	case "m":
-		s.screen = memoryIndex
+		s.screen = memoryScreenIndex
 	case "r":
-		if s.screen == memoryIndex && !s.real {
-			// Replay the script from the top.
-			s.memoryStart = time.Now()
-			s.memoryNow = 0
-			s.memory = newMemoryTracker()
-			s.readMemory()
+		if s.screen == memoryScreenIndex {
+			s.restartStory(storyPrelude)
 		}
 	case "tab":
 		s.screen = (s.screen + 1) % len(screens)

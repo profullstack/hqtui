@@ -84,19 +84,14 @@ func run(args []string) int {
 		source.refresh()
 		s.sample = clone(source.sample)
 		s.missing = append([]string{}, source.missing...)
+		s.observeReading(source.reading)
 	} else {
 		for i := 0; i < a.ticks; i++ {
 			s.simulate()
 		}
 	}
 	if a.snapshot {
-		if real {
-			s.readMemory()
-		} else {
-			// Far enough into the script that the still shows something.
-			s.memoryNow = 9
-			s.memory = scenarioTracker(s.memoryNow, .5)
-		}
+		s.restartStory(storyClimax)
 		frame := ui.RenderToScreen(a.width, a.height, a.theme, s.render)
 		switch a.format {
 		case "ansi":
@@ -135,29 +130,23 @@ func run(args []string) int {
 	type result struct {
 		sample  object
 		missing []string
+		reading *reading
 	}
-	s.memoryStart = time.Now()
-	s.clock = s.memoryStart.UTC().Format("15:04:05")
-	s.readMemory()
 	results := make(chan result, 1)
 	busy := false
 	next := time.Time{}
 	lastFrame := time.Now()
+	nextStory := lastFrame.Add(storyPlay)
 	app.Render(func(frame ui.RenderArgs) {
 		now := time.Now()
 		s.clock = now.UTC().Format("15:04:05")
-		if !s.paused {
-			// Every frame, not every reading, so the chart scrolls and the bars
-			// glide.
-			s.memoryNow = now.Sub(s.memoryStart).Seconds()
-		}
 		select {
 		case r := <-results:
 			busy = false
 			if !s.paused {
 				s.sample = r.sample
 				s.missing = r.missing
-				s.readMemory()
+				s.observeReading(r.reading)
 			}
 		default:
 		}
@@ -172,14 +161,17 @@ func run(args []string) int {
 				busy = true
 				go func() {
 					source.refresh()
-					results <- result{clone(source.sample), append([]string{}, source.missing...)}
+					results <- result{clone(source.sample), append([]string{}, source.missing...), source.reading}
 				}()
 				next = now.Add(time.Duration(a.interval * float64(time.Second)))
 			} else {
 				s.simulate()
-				s.readMemory()
 				next = now.Add(100 * time.Millisecond)
 			}
+		}
+		if !real && !s.paused && now.After(nextStory) {
+			s.playStory()
+			nextStory = now.Add(storyPlay)
 		}
 		if app.Theme.Name != themes[s.theme] {
 			app.SetTheme(themes[s.theme])
