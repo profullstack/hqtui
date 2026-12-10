@@ -47,6 +47,8 @@ bun add @profullstack/hqtui     # Bun is the default runtime
 npm  add @profullstack/hqtui    # Node 22.6+ works too
 ```
 
+Or start from a project that runs: `npx @profullstack/hqtui init my-app`.
+
 ## Hello, terminal
 
 ```ts
@@ -328,6 +330,50 @@ const screen = renderToScreen(({ ui }) => ui.panel({ title: "CPU" }, (p) => p.te
 expect(screen.contains("72%")).toBe(true);
 expect(screen.cell(2, 0).fg).toBe(theme.title);
 ```
+
+`createTestApp` runs the whole app instead of one frame, so you can press keys and click:
+
+```ts
+import { createTestApp } from "@profullstack/hqtui";
+
+const app = createTestApp(view, { width: 40, height: 10 });
+app.press("down", "enter");
+app.type("hello");
+app.clickText("Save");
+expect(app.contains("Saved")).toBe(true);
+```
+
+## Questions in the shell
+
+For a command-line tool that is not a whole app:
+
+```ts
+import { confirm, select, spinner, text } from "@profullstack/hqtui/prompt";
+
+const name = await text({ message: "Project name", placeholder: "my-app" });
+if (name === null) process.exit(130); // Ctrl+C or Escape
+const busy = spinner({ message: "Installing" });
+await install();
+busy.stop("Installed");
+```
+
+Also `multiselect` and `progress`. Each question leaves one line behind.
+
+## Let an agent use your app
+
+```ts
+import { agentServer } from "@profullstack/hqtui/agent";
+
+const agent = agentServer({ name: "files" });
+if (await agent.serve()) process.exit(); // `files mcp`
+const app = await createApp();
+await agent.listen(app);
+await app.start();
+```
+
+`claude mcp add files -- files mcp` then lets an agent read the screen and press keys in the app
+you have running. It listens only on a socket that you alone can open, and `allow` can refuse any
+step. Password fields read as `[redacted]`.
 
 ## Performance
 

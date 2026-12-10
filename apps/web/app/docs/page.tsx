@@ -26,6 +26,8 @@ const SECTIONS = [
   { id: "emoji", label: "Emoji" },
   { id: "input", label: "Input" },
   { id: "testing", label: "Testing" },
+  { id: "prompts", label: "Prompts" },
+  { id: "agents", label: "Agents" },
   { id: "escape-hatches", label: "Escape hatches" },
   { id: "performance", label: "Performance" },
   { id: "compatibility", label: "Compatibility" },
@@ -482,6 +484,60 @@ expect(renderToText(view, { width: 40, height: 10 })).toMatchSnapshot();`}
             frame as HTML instead of ANSI — the same renderer and the same output, which is what
             makes a rendered frame reviewable in a browser or a pull request.
           </P>
+
+          <P>
+            <code className="font-mono text-white/80">createTestApp()</code> runs the whole app, so a
+            test can press keys, type, click and read the screen back.
+          </P>
+          <Code
+            className="mt-4"
+            filename="app.test.ts"
+            code={`import { createTestApp } from "@profullstack/hqtui";
+
+const app = createTestApp(view, { width: 40, height: 10 });
+app.press("down", "enter");
+app.type("hello");
+app.clickText("Save");
+expect(app.contains("Saved")).toBe(true);`}
+          />
+
+          <H2 id="prompts">Prompts</H2>
+          <P>
+            For a command-line tool that is not a whole app: questions below the cursor, each
+            leaving one line behind. A cancelled question is <code className="font-mono text-white/80">null</code>.
+          </P>
+          <Code
+            className="mt-4"
+            filename="setup.ts"
+            code={`import { confirm, select, spinner, text } from "@profullstack/hqtui/prompt";
+
+const name = await text({ message: "Project name", placeholder: "my-app" });
+if (name === null) process.exit(130); // Ctrl+C or Escape
+const busy = spinner({ message: "Installing" });
+await install();
+busy.stop("Installed");`}
+          />
+
+          <H2 id="agents">Agents</H2>
+          <P>
+            Let an AI agent use your running app over MCP. It listens only on a socket that you
+            alone can open, <code className="font-mono text-white/80">allow</code> can refuse any step, and
+            password fields read as redacted.
+          </P>
+          <Code
+            className="mt-4"
+            filename="files.ts"
+            code={`import { createApp } from "@profullstack/hqtui";
+import { agentServer } from "@profullstack/hqtui/agent";
+
+const agent = agentServer({ name: "files" });
+if (await agent.serve()) process.exit(); // \`files mcp\`
+const app = await createApp();
+await agent.listen(app);
+await app.start();
+
+// Then: claude mcp add files -- files mcp`}
+          />
 
           <H2 id="escape-hatches">Escape hatches</H2>
           <P>

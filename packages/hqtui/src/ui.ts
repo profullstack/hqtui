@@ -194,6 +194,8 @@ export interface RenderContext {
   markdownContext?: string;
   copyText?: (text: string | (() => string)) => void;
   hit(region: HitRegion): void;
+  /** Say what a control is, for a test or an agent reading the screen. Absent where nobody asks. */
+  describe?(node: ViewNode): void;
   overlay(draw: (root: Surface) => void, options?: OverlayOptions): void;
   invalidate(): void;
   /**
@@ -202,6 +204,22 @@ export interface RenderContext {
    * chosen or it is dismissed. Absent where nothing can be opened (scrollback).
    */
   openContextMenu?(menu: OpenContextMenu): void;
+}
+
+/** A control on the screen, as a test or an agent sees it. */
+export interface ViewNode {
+  role: "button" | "checkbox" | "slider" | "choices" | "textarea" | "textinput" | "select" | "tabs" | "list" | "table";
+  label: string;
+  /** What it holds. A password reads as "[redacted]". */
+  value?: string;
+  /** What it offers: tabs, choices, rows on the screen or off it. */
+  items?: string[];
+  /** Screen cells. */
+  rect: Rect;
+  /** Its place in the Tab order, when it has one. */
+  focus?: number;
+  focused?: boolean;
+  disabled?: boolean;
 }
 
 /** A context menu the app holds open: where, and what is in it. */
@@ -657,6 +675,11 @@ export class Container {
     const intrinsic = options.rows.length + (options.header === false ? 0 : 1);
     return this.add((s) => {
       W.drawTable(s, options);
+      this.ctx.describe?.({
+        role: "table", label: options.columns.map((c) => c.title ?? c.key).join(", "),
+        value: options.selected !== undefined && options.selected >= 0 ? `row ${options.selected} of ${options.rows.length}` : `${options.rows.length} rows`,
+        rect: s.hitRect(),
+      });
       this.attachScroll(s, options, options.header === false ? 0 : 1);
     }, this.sizeOf(options, "fill", intrinsic));
   }
@@ -694,6 +717,10 @@ export class Container {
   list(options: W.ListOptions & ContainerOptions & ScrollHandlers): this {
     return this.add((s) => {
       W.drawList(s, options);
+      if (this.ctx.describe) {
+        const items = options.items.map((item) => (typeof item === "string" ? item : item.label));
+        this.ctx.describe({ role: "list", label: "", value: items[options.selected ?? -1], items, rect: s.hitRect() });
+      }
       this.attachScroll(s, options);
     }, this.sizeOf(options, "fill", options.items.length));
   }
@@ -880,6 +907,7 @@ export class Container {
     const focus = this.ctx.registerFocus(options.onPress);
     return this.add((s) => {
       W.drawButton(s, { ...options, focused: options.focused ?? focus.focused });
+      this.ctx.describe?.({ role: "button", label: options.label, rect: s.hitRect(), focus: focus.index, focused: focus.focused, disabled: options.disabled });
       this.ctx.hit({ rect: s.hitRect(), onClick: () => options.onPress?.() });
     }, this.sizeOf(options, "auto", 1));
   }
@@ -903,6 +931,7 @@ export class Container {
     const focus = this.ctx.registerFocus(options.onToggle);
     return this.add((s) => {
       W.drawCheckbox(s, { ...options, focused: options.focused ?? focus.focused });
+      this.ctx.describe?.({ role: "checkbox", label: options.label ?? "", value: String(options.checked), rect: s.hitRect(), focus: focus.index, focused: focus.focused });
       this.ctx.hit({ rect: s.hitRect(), onClick: () => options.onToggle?.() });
     }, this.sizeOf(options, "auto", 1));
   }
@@ -913,6 +942,7 @@ export class Container {
     this.summary?.values([{ label: options.label ?? "Value", value: String(options.value) }]);
     return this.add((s) => {
       W.drawSlider(s, { ...options, focused: options.focused ?? focus.focused });
+      this.ctx.describe?.({ role: "slider", label: options.label ?? "", value: String(options.value), rect: s.hitRect(), focus: focus.index, focused: focus.focused, disabled: options.disabled });
       const { onChange } = options;
       if (!onChange || options.disabled) return;
       this.ctx.hit({
@@ -927,6 +957,11 @@ export class Container {
     const focus = this.ctx.registerFocus();
     return this.add((s) => {
       W.drawChoices(s, { ...options, focused: options.focused ?? focus.focused });
+      this.ctx.describe?.({
+        role: "choices", label: "", items: options.items.map((item) => item.label),
+        value: options.state.chosen.map((i) => options.items[i]?.label ?? "").join(", "),
+        rect: s.hitRect(), focus: focus.index, focused: focus.focused,
+      });
       const { onChange } = options;
       if (!onChange) return;
       const offset = W.choicesOffset(s.height, options);
@@ -941,7 +976,10 @@ export class Container {
   textArea(options: W.TextAreaOptions & ContainerOptions): this {
     const focus = this.ctx.registerFocus();
     return this.add(
-      (s) => W.drawTextArea(s, { ...options, focused: options.focused ?? focus.focused }),
+      (s) => {
+        W.drawTextArea(s, { ...options, focused: options.focused ?? focus.focused });
+        this.ctx.describe?.({ role: "textarea", label: "", value: options.value, rect: s.hitRect(), focus: focus.index, focused: focus.focused });
+      },
       this.sizeOf(options, "fill"),
     );
   }
@@ -968,6 +1006,7 @@ export class Container {
     const focus = this.ctx.registerFocus(options.onOpen);
     return this.add((s) => {
       W.drawSelect(s, { ...options, focused: options.focused ?? focus.focused });
+      this.ctx.describe?.({ role: "select", label: "", value: options.value, items: options.options, rect: s.hitRect(), focus: focus.index, focused: focus.focused });
       this.ctx.hit({ rect: s.hitRect(), onClick: () => options.onOpen?.() });
     }, this.sizeOf(options, "auto", options.open ? (options.options?.length ?? 0) + 1 : 1));
   }
@@ -975,7 +1014,13 @@ export class Container {
   textInput(options: W.TextInputOptions & ContainerOptions): this {
     const focus = this.ctx.registerFocus();
     return this.add(
-      (s) => W.drawTextInput(s, { ...options, focused: options.focused ?? focus.focused }),
+      (s) => {
+        W.drawTextInput(s, { ...options, focused: options.focused ?? focus.focused });
+        this.ctx.describe?.({
+          role: "textinput", label: options.label ?? options.placeholder ?? "", value: options.password ? "[redacted]" : options.value,
+          rect: s.hitRect(), focus: focus.index, focused: focus.focused,
+        });
+      },
       this.sizeOf(options, "auto", 1),
     );
   }
@@ -988,6 +1033,7 @@ export class Container {
   tabs(options: W.TabsOptions & ContainerOptions & TabsMenuOptions & { onSelect?: (index: number) => void }): this {
     return this.add((s) => {
       W.drawTabs(s, options);
+      this.ctx.describe?.({ role: "tabs", label: "", value: options.tabs[options.active], items: options.tabs, rect: s.hitRect() });
       const hasMenu = !!(options.onClose || options.onCloseOthers || options.onCloseAll || options.menu);
       if (!options.onSelect && !hasMenu) return;
       const r = s.hitRect();

@@ -375,6 +375,31 @@ export class InputParser {
   }
 }
 
+const NAMED_KEYS = new Set([...Object.values(SPECIAL).filter((name) => !name.includes("+")), "enter", "tab", "backspace", "space", "escape"]);
+
+/**
+ * The event for a key written the way bindings write it: `"down"`, `"ctrl+s"`,
+ * `"shift+tab"`, `"x"`, `"space"`, `"+"`.
+ */
+export function parseKey(key: string): KeyEvent {
+  const parts = key === "+" ? ["+"] : key.endsWith("++") ? [...key.slice(0, -2).split("+"), "+"] : key.split("+");
+  const last = parts.pop() ?? "";
+  const mods = { ctrl: false, alt: false, shift: false };
+  for (const part of parts) {
+    const mod = part.toLowerCase();
+    if (mod !== "ctrl" && mod !== "alt" && mod !== "shift") throw new Error(`Unknown key "${key}"`);
+    mods[mod] = true;
+  }
+  const single = last === " " ? "" : [...last].length === 1 ? last : "";
+  if (single) {
+    const char = mods.shift ? single.toUpperCase() : single;
+    return keyEvent(char, { ...mods, shift: false }, mods.ctrl ? undefined : char, char);
+  }
+  const name = last === " " ? "space" : last.toLowerCase();
+  if (!NAMED_KEYS.has(name)) throw new Error(`Unknown key "${key}"`);
+  return keyEvent(name, mods, name === "space" && !mods.ctrl ? " " : undefined);
+}
+
 const SPECIAL_KEYS_SORTED = Object.keys(SPECIAL).sort((a, b) => b.length - a.length);
 
 /** Does this event match a binding like `"ctrl+c"`, `"q"`, or `"f10"`? */
