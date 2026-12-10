@@ -220,6 +220,11 @@ test("a bin that imports a dist the tarball does not have is caught", () => {
   );
 });
 
+test("an import in a template that writes code is not an import", () => {
+  const data = Buffer.from('const preview = (name) => `import x from "./${name}";`;');
+  assert.deepEqual(unresolvedImports([{ path: "package/dist/finder.js", data }]), []);
+});
+
 test("extensionless and index imports still resolve", () => {
   const files = [
     { path: "package/dist/index.js", data: Buffer.from('export * from "./widgets";\nimport "./util/index.js";\n') },
