@@ -6,7 +6,7 @@ export async function init(dir: string, version: string): Promise<void> {
   const root = resolve(dir);
   const name = basename(root).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[._-]+/, "") || "app";
   // Spelled out, the release check would take the templates' import for one of ours.
-  const view = "view.ts";
+  const view = "./view.ts";
   const manifest = {
     name,
     private: true,
@@ -30,7 +30,7 @@ export const view: RenderFn = ({ ui }) => {
 };
 `,
     "app.ts": `import { createApp } from "@profullstack/hqtui";
-import { view } from "./${view}";
+import { view } from "${view}";
 
 const app = await createApp();
 app.render(view);
@@ -39,7 +39,7 @@ await app.start();
     "app.test.ts": `import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createTestApp } from "@profullstack/hqtui";
-import { view } from "./${view}";
+import { view } from "${view}";
 
 test("Enter presses the button", () => {
   const app = createTestApp(view, { width: 40, height: 8 });
