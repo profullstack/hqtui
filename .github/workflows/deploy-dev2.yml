@@ -40,6 +40,10 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
+          # dev2's sshd moved to 2202 (2026-12-10); 22 only if 2202 does not answer.
+          if timeout 8 bash -c '</dev/tcp/dev2.profullstack.com/2202' 2>/dev/null; then
+            printf 'Host * !github.com\n  Port 2202\n' >> ~/.ssh/config
+          fi
 
       - name: Deploy
         env:
