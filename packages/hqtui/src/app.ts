@@ -7,7 +7,7 @@ import { type Theme, type ThemeName, resolveTheme, themes } from "./theme.ts";
 import { Surface, createSurface } from "./surface.ts";
 import {
   Container, countClicks, PointerCapture,
-  type RenderContext, type HitRegion, type FocusRegistration, type OverlayOptions, type OpenContextMenu,
+  type RenderContext, type HitRegion, type FocusRegistration, type OverlayOptions, type OpenContextMenu, type ViewNode,
 } from "./ui.ts";
 import type { InputEvent, KeyEvent, KeyUpEvent, MouseEvent, PasteEvent, FocusEvent } from "./input.ts";
 import { matchKey } from "./input.ts";
@@ -130,6 +130,8 @@ export class App {
   private copyNotice: { text: string; failed: boolean } | null = null;
   private copyTimer: NodeJS.Timeout | null = null;
   private hits: HitRegion[] = [];
+  private described: ViewNode[] = [];
+  private wantsNodes = false;
   private overlays: { draw: (root: Surface) => void; options?: OverlayOptions }[] = [];
   private modal: OverlayOptions | undefined;
   private backgroundFocusIndex = 0;
@@ -496,6 +498,37 @@ export class App {
     this.emit("focus", event);
   }
 
+  /**
+   * The controls in the last frame. Asking once is what turns the bookkeeping
+   * on, so an app nobody inspects does not pay for it.
+   */
+  get nodes(): readonly ViewNode[] {
+    if (!this.wantsNodes) {
+      this.wantsNodes = true;
+      this.frame();
+    }
+    return this.described;
+  }
+
+  /** Give a control the keyboard, by its place in the Tab order. */
+  focus(index: number): void {
+    if (index < 0 || index >= this.focusCount) return;
+    this.focusIndex = index;
+    this.focusEngaged = true;
+    this.dirty = true;
+  }
+
+  /** Deliver one event as if the terminal had sent it. What tests and agents press keys with. */
+  send(event: InputEvent): void {
+    this.handleInput(event);
+  }
+
+  /** Draw now if anything changed, until nothing more does. */
+  settle(): void {
+    // A spinner asks for another frame every frame, so this has to give up.
+    for (let i = 0; i < 4 && this.dirty; i++) this.frame();
+  }
+
   private lastPress: { at: number; x: number; y: number; button: string; clicks: number } | null = null;
 
   /** The parser reports one press at a time; a double-click is two of them close together. */
@@ -529,6 +562,7 @@ export class App {
 
     this.current.clear(this.options.paintBackground === false ? undefined : this.theme.background, this.theme.foreground);
     this.hits = [];
+    this.described = [];
     this.overlays = [];
     this.focusActions = [];
     this.focusConsumesKey = [];
@@ -561,6 +595,7 @@ export class App {
       // Everything a modal overlay registers is marked, so a right-click on a
       // dialog never finds a context menu on the screen behind it.
       hit: (region) => this.hits.push(layered ? { ...region, overlay: true } : region),
+      describe: this.wantsNodes ? (node) => this.described.push(node) : undefined,
       overlay: (draw, options) => this.overlays.push({ draw, options }),
       invalidate: () => this.invalidate(),
       openContextMenu: (menu) => this.openContextMenu(menu),
@@ -600,6 +635,8 @@ export class App {
     for (const overlay of this.overlays) {
       if (overlay.options?.modal) {
         layered = true;
+        // Nothing behind a dialog can be reached.
+        this.described = [];
         // Built-in buttons and custom controls form one focus order. Reset
         // for each modal so only the topmost dialog can receive activation.
         this.focusIndex = wasModal ? modalFocusIndex : 0;

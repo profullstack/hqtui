@@ -17,7 +17,7 @@ export { App, createApp, type AppOptions, type RenderArgs, type RenderFn, type F
 export { Container, GridContainer } from "./ui.ts";
 export type {
   RenderContext, ContainerOptions, PanelOptions, GridOptions, CellOptions, HitRegion, HitEvent, ScrollHandlers, DataGridHandlers, MarkdownCopy,
-  OpenContextMenu, TabsMenuOptions,
+  OpenContextMenu, TabsMenuOptions, ViewNode,
 } from "./ui.ts";
 export { dispatchHit, PointerCapture, countClicks, DOUBLE_CLICK_MS, tabMenuItems } from "./ui.ts";
 export {
@@ -62,7 +62,7 @@ export {
 } from "./layout.ts";
 
 // Input
-export { InputParser, matchKey, type InputEvent, type KeyEvent, type KeyUpEvent, type MouseEvent, type PasteEvent, type FocusEvent } from "./input.ts";
+export { InputParser, matchKey, parseKey, type InputEvent, type KeyEvent, type KeyUpEvent, type MouseEvent, type PasteEvent, type FocusEvent } from "./input.ts";
 
 // Text
 export { stringWidth, truncate, fit, wrap, graphemes, charWidth } from "./unicode.ts";
@@ -135,4 +135,5 @@ export * as widgets from "./widgets/index.ts";
 
 // Headless rendering + testing
 export { renderToScreen, renderToText, renderToAnsi, renderToHtml, renderFrames } from "./testing.ts";
+export { createTestApp, type TestApp, type TestAppOptions } from "./test-app.ts";
 export type { RenderedScreen, RenderOptions, CellSnapshot } from "./testing.ts";

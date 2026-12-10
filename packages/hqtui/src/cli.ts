@@ -4,6 +4,7 @@
  *   hqtui              a built-in showcase of the widget set
  *   hqtui doctor       what your terminal can actually do
  *   hqtui demo         the showcase, explicitly
+ *   hqtui init         start a project
  *   hqtui fonts        install, check or remove the OpenEmoji font
  *
  * The full system dashboard lives in `@profullstack/hqtui-demo`, which is a
@@ -14,7 +15,7 @@ import { detectCapabilities } from "./capabilities.ts";
 import { themeList, themes } from "./theme.ts";
 import { BrailleCanvas } from "./graphics/braille.ts";
 
-const VERSION = "0.14.1";
+const VERSION = "0.15.0";
 
 function help(): void {
   console.log(`hqtui ${VERSION} — High Quality Terminal UI for TypeScript
@@ -24,6 +25,7 @@ Usage:
 
 Commands:
   demo               Interactive showcase of the widget set (default)
+  init [dir]         Start a project: a view, an app and a test
   doctor             Report what this terminal supports
   themes             Print every built-in theme name
   fonts install      Install the OpenEmoji colour font as the terminal's emoji
@@ -231,6 +233,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       return doctor();
     case "themes":
       return console.log(themeList.map((t) => t.name).join("\n"));
+    case "init":
+      return (await import("./init.ts")).init(commands[1] ?? ".", VERSION);
     case "fonts":
       return fonts(commands[1]);
     case undefined:
