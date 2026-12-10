@@ -296,7 +296,7 @@ async function askApp(name: string, request: Request): Promise<unknown> {
       });
     } catch (error) {
       // Left by an app that died without tidying up.
-      if ((error as NodeJS.ErrnoException).code !== "ECONNREFUSED" && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      if (!["ECONNREFUSED", "ENOENT", "ENOTSOCK"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
       if (!windows) {
         try { unlinkSync(path); } catch { /* somebody else tidied first */ }
       }
