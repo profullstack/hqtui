@@ -29,7 +29,7 @@ class DemoTests(unittest.TestCase):
                     state.screen=screen; state.theme_index=i
                     frame=self.snapshot(state)
                     self.assertTrue(frame.contains("hqtui"))
-                    title=dict(zip(SCREENS,("CPU Overview","Protocols","Active Sessions","Connections","Filesystems","Buttons & Inputs","Braille (2×4","Theme ","Last Events","Full-screen churn")))[screen]
+                    title=dict(zip(SCREENS,("CPU Overview","Protocols","Active Sessions","Connections","Filesystems","Buttons & Inputs","Braille (2×4","Theme ","Last Events","Full-screen churn","Apps by memory")))[screen]
                     self.assertTrue(frame.contains(title))
                     self.assertEqual(len(frame.text().splitlines()),40)
 

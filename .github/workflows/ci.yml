@@ -158,6 +158,11 @@ jobs:
           mkdir -p ports/cobol/build
           docker run --rm -v "$PWD/ports/cobol":/w -w /w hqtui-cobol cobc -x -free examples/widgets.cbl -o build/widgets
           docker run --rm -v "$PWD/ports/cobol":/w -w /w hqtui-cobol ./build/widgets > /tmp/records.txt
+          docker run --rm -v "$PWD/ports/cobol":/w -w /w hqtui-cobol cobc -x -free examples/memory.cbl -o build/memory
+          grep -hsE '^(Mem|Name|Rss)' /proc/meminfo /proc/[0-9]*/status |
+            docker run --rm -i -v "$PWD/ports/cobol":/w -w /w hqtui-cobol ./build/memory > /tmp/memory.txt
+          grep -q '^METER' /tmp/memory.txt
+          cat /tmp/memory.txt >> /tmp/records.txt
       # Both adapters read the same 80-column records. If they ever disagree,
       # the record layout has stopped being the interface.
       - name: Render the records through both bridges and compare

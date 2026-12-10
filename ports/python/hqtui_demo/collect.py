@@ -16,6 +16,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from .memory import best_name, group_apps
 from .model import blank_sample, push
 from . import sensors as hardware
 from . import traffic
@@ -103,6 +104,7 @@ class Collector:
                 rows.append(dict(pid=int(pid),cpu=float(cpu),mem=float(mem),rss=int(rss)*1024,user=user,name=name,command=name,threads=0,state="?"))
             except (ValueError,TypeError): continue
         self.sample["processes"]=rows
+        self.sample["apps"]=group_apps((p["name"].rsplit("/",1)[-1],p["command"],p["rss"],0) for p in rows)
         self.sample["system"]["processCount"]=len(rows)
 
     def linux(self,dt):
@@ -165,9 +167,17 @@ class Collector:
             except (OSError,ValueError,IndexError): continue
             if len(rows)>=10000: self.unavailable.append("process list truncated at 10000"); break
         self.proc_previous=current; s["processes"]=rows
+        s["apps"]=group_apps((best_name(p["name"],p["command"]),p["command"],p["rss"],self.shared(p) if p["rss"] else 0) for p in rows)
         s["system"]["processCount"]=len(rows); s["system"]["threadCount"]=sum(p["threads"] for p in rows)
         states=collections.Counter(p["state"] for p in rows)
         s["telemetry"]["states"].update(total=len(rows),running=states["R"],sleeping=states["S"]+states["D"],stopped=states["T"],zombie=states["Z"])
+
+    def shared(self,process):
+        """Resident bytes other processes may be holding too."""
+        kb=0
+        for line in read(self.root/str(process["pid"])/"status",8192).splitlines():
+            if line.startswith(("RssFile:","RssShmem:")): kb+=int(line.split()[1])
+        return kb*1024
 
     def network(self,dt):
         s=self.sample; n=s["network"]; old={i["name"]:i for i in s["telemetry"]["interfaces"]}; interfaces=[]
