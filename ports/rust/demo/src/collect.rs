@@ -1,5 +1,6 @@
 //! Native read-only sampling. No shell, no other language runtime, no probes.
-use crate::memory::{group_apps, AppMemory, MemorySnapshot, ProcessMemory};
+use crate::apps::{linux_processes, parse_zone, take_reading};
+use crate::memory::Reading;
 use crate::model::{array, n, push, sample, text};
 use serde_json::{json, Value};
 use std::{
@@ -92,43 +93,13 @@ pub fn rate(current: f64, previous: Option<f64>, dt: f64) -> f64 {
         0.
     }
 }
-/// How much of a process's resident memory is file pages and shared memory,
-/// which other processes may be holding too. Reads `/proc/<pid>/status`.
-fn shared_memory(status: &str) -> f64 {
-    let field = |name: &str| {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix(name)?.split_whitespace().next())
-            .map_or(0., number)
-    };
-    (field("RssFile:") + field("RssShmem:")) * 1024.
-}
-/// What argv[0] calls the process.
-fn process_name(args: &str) -> &str {
-    let argv0 = args.split_whitespace().next().unwrap_or("");
-    if argv0.starts_with('[') {
-        return argv0;
-    }
-    argv0
-        .rsplit('/')
-        .next()
-        .filter(|name| !name.is_empty())
-        .unwrap_or(argv0)
-}
-/// The kernel's name keeps spaces but is cut at 15 bytes, and argv[0] is whole
-/// but cut at its first space. So argv[0], unless the kernel's extends it.
-fn best_name<'a>(comm: &'a str, argv0: &'a str) -> &'a str {
-    if argv0.is_empty() || (comm.len() > argv0.len() && comm.starts_with(argv0)) {
-        comm
-    } else {
-        argv0
-    }
-}
 pub struct Collector {
     http: crate::traffic::HttpCollector,
     pub sample: Value,
-    /// Every process, grouped into apps.
-    pub apps: Vec<AppMemory>,
+    /// Every process, grouped into apps, for the memory screen.
+    pub reading: Option<Reading>,
+    /// Minutes east of UTC.
+    zone: i64,
     pub missing: Vec<String>,
     slow_missing: Vec<String>,
     previous: BTreeMap<String, f64>,
@@ -147,7 +118,8 @@ impl Collector {
         Self {
             http: Default::default(),
             sample: s,
-            apps: vec![],
+            reading: None,
+            zone: 0,
             missing: vec![],
             slow_missing: vec![],
             previous: BTreeMap::new(),
@@ -155,14 +127,6 @@ impl Collector {
             procs: BTreeMap::new(),
             last: None,
             slow: None,
-        }
-    }
-    pub fn memory(&self) -> MemorySnapshot {
-        let m = &self.sample["memory"];
-        MemorySnapshot {
-            total: n(&m["total"]),
-            used: n(&m["used"]),
-            apps: self.apps.clone(),
         }
     }
     fn delta(&mut self, key: &str, v: f64, dt: f64) -> f64 {
@@ -287,6 +251,13 @@ impl Collector {
             self.slow = Some(now);
             self.slow_collect()
         }
+        // After the slow commands, which is where the time zone is read. Whatever
+        // could not be read leaves the last reading standing.
+        let m = &self.sample["memory"];
+        let (total, used) = (n(&m["total"]), n(&m["used"]));
+        if let Some(reading) = take_reading(&linux_processes(), total, used, self.zone) {
+            self.reading = Some(reading);
+        }
         self.sensors();
         self.missing.extend(self.slow_missing.clone());
     }
@@ -303,7 +274,6 @@ impl Collector {
         });
         let mut current = BTreeMap::new();
         let mut rows = vec![];
-        let mut memory = vec![];
         let mut truncated = false;
         let mut threads = 0.;
         if let Ok(entries) = std::fs::read_dir("/proc") {
@@ -333,6 +303,11 @@ impl Collector {
                     0.
                 };
                 let rss = number(f[21]).max(0.) * pages;
+                threads += number(f[17]);
+                if rows.len() >= 10000 {
+                    truncated = true;
+                    continue;
+                }
                 let mut cmd = read(base.join("cmdline"))
                     .replace('\0', " ")
                     .trim()
@@ -340,21 +315,7 @@ impl Collector {
                 if cmd.is_empty() {
                     cmd = raw[start + 1..end].into()
                 };
-                let status = read(base.join("status"));
-                // Grouped from every process: the one holding the most memory
-                // may be past the end of the list kept below.
-                memory.push(ProcessMemory {
-                    name: best_name(&raw[start + 1..end], process_name(&cmd)).into(),
-                    command: cmd.clone(),
-                    rss,
-                    shared: shared_memory(&status),
-                });
-                threads += number(f[17]);
-                if rows.len() >= 10000 {
-                    truncated = true;
-                    continue;
-                }
-                let user = status
+                let user = read(base.join("status"))
                     .lines()
                     .find(|l| l.starts_with("Uid:"))
                     .and_then(|line| line.split_whitespace().nth(1))
@@ -366,7 +327,6 @@ impl Collector {
         if truncated {
             self.missing.push("process list truncated at 10000".into());
         }
-        self.apps = group_apps(&memory);
         self.procs = current;
         self.sample["system"]["processCount"] = json!(rows.len());
         self.sample["system"]["threadCount"] = json!(threads);
@@ -533,6 +493,10 @@ impl Collector {
     }
     fn slow_collect(&mut self) {
         let mut missing = vec![];
+        // Asked again each time, because summer time comes and goes.
+        if let Some(zone) = command(&["date", "+%z"]).as_deref().and_then(parse_zone) {
+            self.zone = zone;
+        }
         self.sample["telemetry"]["gpus"] = crate::sensors::parse_gpus(&command(&[
             "nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
             "--format=csv,noheader,nounits",

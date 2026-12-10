@@ -1,4 +1,4 @@
-use crate::{memory::MemoryTracker, memory_screen::Cursor};
+use crate::{memory::Memory, story};
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
@@ -142,12 +142,11 @@ pub struct State {
     pub palette_index: usize,
     pub key_log: Vec<Value>,
     pub panes: Panes,
-    /// Memory screen: what it has seen, and the time it is drawing.
-    pub memory: MemoryTracker,
-    pub memory_now: f64,
-    pub memory_cursor: RefCell<Cursor>,
-    /// Set by `r`, for whoever keeps the clock to start the script over.
-    pub replay: bool,
+    /// Everything the memory screen has seen. Drawing it settles which app is
+    /// picked, so it changes while the rest of the state is only read.
+    pub memory: RefCell<Memory>,
+    /// How far into the memory screen's story the simulation is.
+    pub story_step: i64,
     pub focused: BTreeMap<usize, String>,
     pub missing: Vec<String>,
 }
@@ -195,10 +194,8 @@ impl State {
             palette_index: 0,
             key_log: vec![],
             panes: Rc::new(RefCell::new(BTreeMap::new())),
-            memory: MemoryTracker::new(),
-            memory_now: 0.,
-            memory_cursor: RefCell::default(),
-            replay: false,
+            memory: RefCell::default(),
+            story_step: 0,
             focused: BTreeMap::new(),
             missing: vec![],
         };
@@ -206,8 +203,24 @@ impl State {
             for _ in 0..120 {
                 s.simulate()
             }
+            s.restart_story()
         };
         s
+    }
+    /// Take the memory screen back to the start of its story. Only a simulated
+    /// machine has one.
+    pub fn restart_story(&mut self) {
+        if !self.real {
+            self.story_step = story::PRELUDE;
+            self.memory = RefCell::new(story::memory(self.story_step));
+        }
+    }
+    /// Play the next reading of the story.
+    pub fn play_story(&mut self) {
+        if !self.real {
+            self.memory.get_mut().observe(&story::reading(self.story_step));
+            self.story_step += 1;
+        }
     }
     pub fn simulate(&mut self) {
         self.tick += 1;
@@ -316,10 +329,7 @@ impl State {
     pub fn commands(&self) -> Vec<String> {
         SCREENS
             .iter()
-            .map(|name| match *name {
-                "memory" => "Go to Memory",
-                name => name,
-            })
+            .copied()
             .chain(["pause", "sort CPU", "sort memory"])
             .filter(|name| name.to_lowercase().contains(&self.query.to_lowercase()))
             .map(str::to_owned)
@@ -359,9 +369,7 @@ impl State {
                     if let Some(action) =
                         matches.get(self.palette_index.min(matches.len().saturating_sub(1)))
                     {
-                        if action == "Go to Memory" {
-                            self.screen = MEMORY
-                        } else if let Some(i) = SCREENS.iter().position(|v| v == action) {
+                        if let Some(i) = SCREENS.iter().position(|v| v == action) {
                             self.screen = i
                         } else if action == "pause" {
                             self.paused = !self.paused
@@ -441,7 +449,7 @@ impl State {
             "e" if self.screen == 5 || self.screen == 8 => self.editing = true,
             "tab" => self.screen = (self.screen + 1) % SCREENS.len(),
             "m" => self.screen = MEMORY,
-            "r" if self.screen == MEMORY && !self.real => self.replay = true,
+            "r" if self.screen == MEMORY => self.restart_story(),
             "right" if self.screen == 7 => self.theme = (self.theme + 1) % THEMES.len(),
             "left" if self.screen == 7 => {
                 self.theme = (self.theme + THEMES.len() - 1) % THEMES.len()

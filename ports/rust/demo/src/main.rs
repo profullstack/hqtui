@@ -1,3 +1,4 @@
+mod apps;
 mod collect;
 mod sensors;
 mod traffic;
@@ -7,7 +8,10 @@ mod memory;
 mod memory_screen;
 mod model;
 mod showcase;
+mod story;
 mod telemetry;
+#[cfg(test)]
+mod memory_tests;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -172,6 +176,12 @@ fn clock() -> String {
         seconds % 60
     )
 }
+/// Show the memory screen what the collector last read.
+fn observe(s: &mut State, c: &collect::Collector) {
+    if let Some(reading) = &c.reading {
+        s.memory.get_mut().observe(reading);
+    }
+}
 fn run() -> Result<(), String> {
     let o = options(std::env::args().skip(1).collect())?;
     if o.help {
@@ -188,9 +198,6 @@ fn run() -> Result<(), String> {
         );
     }
     let real = o.real || (!o.sim && !o.snapshot);
-    // Monotonic, because the memory screen interpolates between readings and a
-    // wall clock that steps back would fold its history over itself.
-    let mut memory_start = Instant::now();
     let mut s = State::new(real, o.seed);
     s.screen = o.screen;
     s.theme = o.theme;
@@ -199,8 +206,7 @@ fn run() -> Result<(), String> {
         c.refresh();
         s.sample = c.sample.clone();
         s.missing = c.missing.clone();
-        s.memory.record(0., &c.memory(), &clock());
-        memory_start = Instant::now();
+        observe(&mut s, &c);
         Some(c)
     } else {
         None
@@ -212,8 +218,7 @@ fn run() -> Result<(), String> {
     }
     if o.snapshot {
         if !real {
-            s.memory_now = 9.;
-            s.memory = memory::scenario_tracker(s.memory_now, 0.5);
+            s.memory = story::memory(story::CLIMAX).into();
         }
         let frame = render_to_screen(o.width, o.height, THEMES[s.theme], |ui| {
             view::render(ui, &s)
@@ -239,7 +244,7 @@ fn run() -> Result<(), String> {
     let (tx, rx) = mpsc::channel();
     let mut busy = false;
     let mut next = Instant::now();
-    let mut next_memory = Instant::now();
+    let mut next_story = Instant::now();
     let mut last_frame = Instant::now();
     while app.running() {
         for event in app.poll().map_err(|e| e.to_string())? {
@@ -274,8 +279,7 @@ fn run() -> Result<(), String> {
             if !s.paused {
                 s.sample = c.sample.clone();
                 s.missing = c.missing.clone();
-                s.memory_now = memory_start.elapsed().as_secs_f64();
-                s.memory.record(s.memory_now, &c.memory(), &clock());
+                observe(&mut s, &c);
             }
             source = Some(c);
             busy = false
@@ -295,21 +299,9 @@ fn run() -> Result<(), String> {
                 next = Instant::now() + Duration::from_millis(100)
             }
         }
-        if s.replay {
-            s.replay = false;
-            memory_start = Instant::now();
-            s.memory.reset();
-            s.memory_now = 0.;
-            s.memory.record(0., &memory::scenario(0.), &clock());
-        }
-        // Drawn between samples as well, so the chart scrolls and the bars glide.
-        if !s.paused && Instant::now() >= next_memory {
-            next_memory = Instant::now() + Duration::from_millis(100);
-            s.memory_now = memory_start.elapsed().as_secs_f64();
-            if !real {
-                let snapshot = memory::scenario(s.memory_now);
-                s.memory.record(s.memory_now, &snapshot, &clock());
-            }
+        if !real && !s.paused && Instant::now() >= next_story {
+            next_story = Instant::now() + Duration::from_millis(story::PLAY_MS);
+            s.play_story();
         }
         if app.theme.name != THEMES[s.theme] {
             app.set_theme(THEMES[s.theme]);
