@@ -21,6 +21,16 @@ or, for the same records rendered by the Rust port instead:
 Both produce byte-identical output, which is the point. The interface is a
 record layout, not an API, so it belongs to no language and no runtime.
 
+`examples/memory.cbl` is a whole program rather than a catalogue: it reads the
+kernel's accounts of every process, totals them by app, sorts the totals, and
+shows which app is eating the memory. Linux only.
+
+```
+cobc -x -free examples/memory.cbl -o build/memory
+grep -hsE '^(Mem|Name|Rss)' /proc/meminfo /proc/[0-9]*/status |
+  ./build/memory | bun adapter/render.ts
+```
+
 ## The record
 
 80 columns. Not nostalgia: it is the widest record that survives every COBOL

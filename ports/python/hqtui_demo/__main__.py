@@ -13,6 +13,7 @@ from hqtui.testing import render_to_html, render_to_screen
 
 from . import __version__
 from .collect import Collector
+from .memory import scenario, scenario_tracker
 from .model import SCREENS, THEMES, Simulation, State
 from .view import render
 
@@ -47,7 +48,14 @@ def main(argv=None):
     for _ in range(args.ticks):
         if isinstance(source,Simulation): source.refresh(.1)
     state=State(copy.deepcopy(source.sample),source.source,list(source.unavailable),source.sensor_note,screen=args.screen,theme_index=THEMES.index(args.theme))
+    def record():
+        sample=state.sample
+        reading=scenario(state.memory_now) if state.source=="simulated" else dict(total=sample["memory"]["total"],used=sample["memory"]["used"],apps=sample.get("apps",[]))
+        state.memory.record(state.memory_now,reading,state.clock)
     if args.snapshot:
+        # A still has no history, so the script plays up to its first event.
+        if state.source=="simulated": state.memory=scenario_tracker(9); state.memory_now=9.
+        else: record()
         screen=render_to_screen(args.width,args.height,args.theme,lambda ui:render(ui,state))
         print(render_to_html(screen) if args.format=="html" else screen.ansi() if args.format=="ansi" else screen.text())
         return 0
@@ -63,11 +71,11 @@ def main(argv=None):
         elif state.palette: state.palette_query=(state.palette_query+clean)[:4096]
     app.on("key",key); app.on("paste",paste)
     app.on("mouse",lambda e:setattr(state,"last_mouse",f"{e.action.value} {e.x},{e.y} wheel={e.scroll}"))
-    pending=None; next_poll=0.; last_frame=time.monotonic()
+    pending=None; next_poll=0.; last_frame=memory_start=time.monotonic(); memory_due=0.
     # One worker; render never blocks on systemctl, ps, journalctl or procfs.
     with ThreadPoolExecutor(max_workers=1,thread_name_prefix="hqtui-collector") as worker:
         def update(frame):
-            nonlocal pending,next_poll,last_frame
+            nonlocal pending,next_poll,last_frame,memory_start,memory_due
             now=time.monotonic(); state.fps=1/max(.001,now-last_frame); last_frame=now
             state.clock=time.strftime("%H:%M:%S",time.gmtime())
             if pending is not None and pending.done():
@@ -75,9 +83,14 @@ def main(argv=None):
                 if not state.paused:
                     state.sample=copy.deepcopy(source.sample)
                     state.unavailable=list(source.unavailable); state.sensor_note=source.sensor_note
+                    if state.source!="simulated": state.memory_now=now-memory_start; record()
             if not state.paused and now>=next_poll and pending is None:
                 pending=worker.submit(source.refresh,.1)
                 next_poll=now+(.1 if isinstance(source,Simulation) else args.interval)
+            if not state.paused:
+                if not state.memory.samples: memory_start=now; memory_due=0.
+                state.memory_now=now-memory_start
+                if not state.memory.samples or state.source=="simulated" and now>=memory_due: record(); memory_due=now+.1
             if app.theme.name!=THEMES[state.theme_index]: app.set_theme(THEMES[state.theme_index])
             if app.collapse_borders!=state.collapse: app.set_collapse_borders(state.collapse)
             state.render_ms=app.stats.render*1000; state.changed_cells=app.stats.changed_cells; state.output_bytes=app.stats.bytes
