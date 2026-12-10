@@ -161,8 +161,8 @@ Cesar Ferreira.
 
 ### gallery
 Small apps that show off the library, listed by `hqtui-demo gallery` and run by
-name: `desktop` (overlapping windows to drag about) and `graph` (a dependency
-graph on springs).
+name: `desktop` (overlapping windows to drag about), `graph` (a dependency graph
+on springs), `rollout` (a rolling deploy) and `ridgeline` (latency histograms).
 
 ### graphics, themes, input, stress
 Braille vs block vs ASCII rendering, all nine themes side by side, a keyboard and
