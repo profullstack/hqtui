@@ -1,14 +1,15 @@
 import type { Theme } from "@profullstack/hqtui";
 import type { SystemSample } from "./system/index.ts";
 import type { KillDialog } from "./kill-dialog.ts";
+import { createMemory, type Memory } from "./memory/model.ts";
 
 export type ScreenName =
   | "dashboard" | "traffic" | "sessions" | "network" | "services"
-  | "components" | "graphics" | "themes" | "input" | "stress" | "world";
+  | "components" | "graphics" | "themes" | "input" | "stress" | "world" | "memory";
 
 export const SCREENS: ScreenName[] = [
   "dashboard", "traffic", "sessions", "network", "services",
-  "components", "graphics", "themes", "input", "stress", "world",
+  "components", "graphics", "themes", "input", "stress", "world", "memory",
 ];
 
 /** The tabs the components screen starts with, and gets back from "Reopen all". */
@@ -21,11 +22,13 @@ export const DOC_TABS = ["README.md", "main.ts", "notes.txt"];
 export const SCREEN_KEYS: Record<ScreenName, string> = {
   dashboard: "1", traffic: "2", sessions: "3", network: "4", services: "5",
   components: "6", graphics: "7", themes: "8", input: "9", stress: "0",
-  world: "w",
+  world: "w", memory: "m",
 };
 
 export interface DemoState {
   sample: SystemSample;
+  /** Everything the memory screen has seen. */
+  memory: Memory;
   screen: ScreenName;
   source: string;
   unavailable: string[];
@@ -156,6 +159,7 @@ export function createState(
 ): DemoState {
   return {
     sample,
+    memory: createMemory(),
     sensorNote,
     screen: "dashboard",
     source,

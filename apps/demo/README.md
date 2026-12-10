@@ -58,7 +58,8 @@ npx --yes @profullstack/hqtui-demo@latest     # Node 22.6+ works too
 --fps <n>          Frame cap (default 30, 15 over SSH)
 --theme <name>     dark, dracula, nord, tokyoNight, gruvbox, matrix,
                    monochrome, highContrast, light
---screen <name>    dashboard, components, graphics, themes, input, stress, world
+--screen <name>    dashboard, components, graphics, themes, input, stress, world,
+                   memory
 --interval <ms>    Metric refresh interval (default 1000)
 -h, --help         Show help
 -v, --version      Show the version
@@ -68,7 +69,7 @@ npx --yes @profullstack/hqtui-demo@latest     # Node 22.6+ works too
 
 | Key | Action |
 |---|---|
-| `1`–`0`, `w` | Switch screens |
+| `1`–`0`, `w`, `m` | Switch screens |
 | `Tab`, `Shift+Tab` | Focus controls; Enter / Space copies a focused summary |
 | `F1` | Help |
 | `F2` | Cycle theme |
@@ -136,6 +137,27 @@ A clickable world map. Hover to see what is under the cursor, click to select a
 country, `z` to zoom to the selection and `r` to go back to the whole globe. The
 country list and the map are two views of one selection, so the arrows move the
 highlight too.
+
+### memory
+Which app is using my memory, and is it growing? Press `m`. The first line answers
+in a sentence, and the rest is the evidence:
+
+- **The ribbon** is the whole machine: the biggest apps, the rest, and what is free,
+  with how full it is in words (roomy, filling up, tight, nearly full).
+- **Layers** is memory over time. Each big app is a layer, so one that grows is a band
+  getting thicker. The app you picked stays bright.
+- **Apps** adds up every process of a program, biggest first. The change column covers
+  the last minute, and the bar beside it leans right for growing and left for shrinking.
+  `F3` filters by name.
+- **Noticed** logs what is worth knowing, once each: an app that grew or shrank a lot, one
+  that quit while holding a lot, the machine getting tight or recovering.
+
+Pick an app with the arrows or the mouse; the choice stays on it while the list
+reorders. On Linux the pages an app's processes share are counted once, so fifty
+database workers are not fifty databases. On macOS an application's helpers count
+as the application. macOS and Windows do not say which pages are shared, so there an
+app of many processes reads high. With `--sim` it plays an invented night at an
+observatory, over and over; `r` starts it again.
 
 ### gallery
 Sixteen small apps that show off the library, listed by `hqtui-demo gallery` and

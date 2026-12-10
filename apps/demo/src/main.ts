@@ -13,12 +13,14 @@ import { intervalMs } from "./options.ts";
 import { createState, moveSelection, SCREENS, SCREEN_KEYS, type ScreenName } from "./state.ts";
 import { openKillDialog, renderKillDialog } from "./kill-dialog.ts";
 import {
-  componentsScreen, dashboardScreen, graphicsScreen, inputScreen, networkScreen, servicesScreen,
+  componentsScreen, dashboardScreen, graphicsScreen, inputScreen, memoryScreen, networkScreen, servicesScreen,
   sessionsScreen, stressScreen, themesScreen, trafficScreen, worldScreen,
 } from "./screens/index.ts";
 import { PIECES } from "./gallery/index.ts";
 import { findPiece, runGallery } from "./gallery/run.ts";
 import { clock, num } from "./format.ts";
+import { observe } from "./memory/model.ts";
+import { PLAY_MS, PRELUDE, storyMemory, storyReading } from "./memory/story.ts";
 
 interface Options {
   /** A gallery piece to run instead, or "gallery" for the list of them. */
@@ -79,13 +81,14 @@ Options:
   --seed <n>         Simulation seed (default 1337)
   --fps <n>          Frame cap (default 30, 15 over SSH)
   --theme <name>     dark, dracula, nord, tokyoNight, gruvbox, matrix, monochrome, highContrast, light
-  --screen <name>    dashboard, components, graphics, themes, input, stress, world
+  --screen <name>    dashboard, components, graphics, themes, input, stress, world,
+                     memory
   --interval <ms>    Metric refresh interval (default 1000)
   -h, --help         Show this help
   -v, --version      Show the version
 
 Keys:
-  1-0/w screens       F2 theme   F3 filter   F6 sort   Ctrl+K palette
+  1-0/w/m screens     F2 theme   F3 filter   F6 sort   Ctrl+K palette
   Tab focus / Enter copy summary
   ↑/↓ select          Space pause            F1 help   q quit
   Enter terminate selected process (SIGTERM; optional Force -9 in dialog)
@@ -104,6 +107,7 @@ const PALETTE_COMMANDS: { label: string; hint: string; run: (state: ReturnType<t
   { label: "Go to Input", hint: "9", run: (s) => { s.screen = "input"; } },
   { label: "Go to Stress Test", hint: "0", run: (s) => { s.screen = "stress"; } },
   { label: "Go to World Map", hint: "w", run: (s) => { s.screen = "world"; } },
+  { label: "Go to Memory", hint: "m", run: (s) => { s.screen = "memory"; } },
   { label: "Sort by CPU", hint: "F6", run: (s) => { s.sort = "cpu"; } },
   { label: "Sort by Memory", hint: "F6", run: (s) => { s.sort = "mem"; } },
   { label: "Pause updates", hint: "Space", run: (s) => { s.paused = !s.paused; } },
@@ -118,6 +122,17 @@ async function main(): Promise<void> {
   const state = createState(collector.current(), collector.source, collector.unavailable, collector.sensorNote ?? "");
   state.screen = SCREENS.includes(options.screen) ? options.screen : "dashboard";
   state.themeIndex = Math.max(0, themeList.findIndex((t) => t.name === options.theme || t === (themes as never)[options.theme]));
+
+  // The memory screen's own story, when the machine is an invented one.
+  const simulated = state.source.startsWith("simulated");
+  let storyStep = PRELUDE;
+  const restartStory = () => {
+    if (!simulated) return;
+    storyStep = PRELUDE;
+    state.memory = storyMemory(storyStep);
+  };
+  restartStory();
+  if (state.sample.reading) observe(state.memory, state.sample.reading);
 
   const app = await createApp({
     copyMarkdown: true,
@@ -150,6 +165,7 @@ async function main(): Promise<void> {
       .refresh(elapsed)
       .then(() => {
         state.sample = collector.current();
+        if (state.sample.reading) observe(state.memory, state.sample.reading);
         state.sensorNote = collector.sensorNote ?? state.sensorNote;
         app.invalidate();
       })
@@ -169,6 +185,13 @@ async function main(): Promise<void> {
     app.invalidate();
   }, 100);
   animate.unref?.();
+
+  const story = setInterval(() => {
+    if (state.paused || !simulated) return;
+    observe(state.memory, storyReading(storyStep++));
+    app.invalidate();
+  }, PLAY_MS);
+  story.unref?.();
 
   app.on("frame", (stats) => {
     state.fps = stats.fps;
@@ -237,12 +260,14 @@ async function main(): Promise<void> {
         return;
       }
       case "w": state.screen = "world"; return;
+      case "m": state.screen = "memory"; return;
       case "z":
         // The map is the only screen with somewhere to zoom to.
         if (state.screen === "world") state.worldZoom = !state.worldZoom;
         return;
       case "r":
         if (state.screen === "world") state.worldZoom = false;
+        if (state.screen === "memory") restartStory();
         return;
       case "f10": app.quit(); return;
       case "ctrl+k":
@@ -312,6 +337,7 @@ async function main(): Promise<void> {
         case "input": inputScreen(body, state, theme); break;
         case "stress": stressScreen(body, state, theme); break;
         case "world": worldScreen(body, state, theme); break;
+        case "memory": memoryScreen(body, state, theme); break;
         default: dashboardScreen(body, state, theme); break;
       }
     });
@@ -343,7 +369,7 @@ async function main(): Promise<void> {
         width: 62,
         height: 20,
         message:
-          "1-0 or w switch screens; w is the clickable world map.\n" +
+          "1-0, w or m switch screens; w is the world map, m is memory.\n" +
           "⧉ MD copies a pane summary. Tab focuses, Enter copies.\n" +
           "F2 cycles themes, F3 filters processes, F6 changes sort.\n" +
           "c collapses adjacent panel borders into shared lines.\n" +
@@ -380,6 +406,7 @@ async function main(): Promise<void> {
   app.on("exit", () => {
     clearInterval(poll);
     clearInterval(animate);
+    clearInterval(story);
   });
 
   await app.start();

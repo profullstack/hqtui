@@ -7,6 +7,7 @@ import {
 } from "./common.ts";
 import type { Interface } from "./telemetry.ts";
 import * as telemetry from "./linux-telemetry.ts";
+import { linuxProcesses, takeReading } from "./apps.ts";
 import * as traffic from "./linux-traffic.ts";
 
 async function read(path: string): Promise<string> {
@@ -207,8 +208,9 @@ export class LinuxCollector implements Collector {
     push(t.retransHistory, t.net.rates.retrans);
     this.sample.system.contextSwitches = kernel.contextSwitches;
 
-    // Every other tick: one cheap command each.
+    // Every other tick: one cheap command each, and a file or two for every process.
     if (this.ticks % 2 === 1) {
+      this.sample.reading = takeReading(await linuxProcesses(), this.sample.memory) ?? this.sample.reading;
       const [sockets, states] = await Promise.all([telemetry.sockets(), telemetry.processStates()]);
       t.connections = sockets.connections;
       t.listeners = sockets.listeners;

@@ -24,6 +24,7 @@ export interface ProcessSample {
 }
 
 import { type Telemetry, emptyTelemetry } from "./system/telemetry.ts";
+import type { Reading } from "./memory/model.ts";
 import { updateTelemetry } from "./system/simulated-telemetry.ts";
 
 export type { Telemetry };
@@ -79,6 +80,8 @@ export interface SystemSample {
     upPeak: number;
   };
   processes: ProcessSample[];
+  /** Memory by app, from every process. Missing until it has been read, and in a simulation. */
+  reading?: Reading;
   temperatures: { label: string; value: number; max: number }[];
   sensors: { label: string; value: string }[];
   system: {

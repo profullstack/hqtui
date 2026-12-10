@@ -3,6 +3,7 @@ import type { Collector, SystemSample } from "./types.ts";
 import {
   baseSample, loadAverage, primaryInterface, bestName, processName, processNames, push, ratePerSecond, sh,
 } from "./common.ts";
+import { macProcesses, takeReading } from "./apps.ts";
 
 /**
  * macOS has no /proc, so everything comes from small command-line tools that
@@ -120,6 +121,7 @@ export class DarwinCollector implements Collector {
     s.network.upPeak = Math.max(s.network.upPeak, s.network.upRate);
 
     await this.updateProcesses();
+    s.reading = takeReading(await macProcesses(), s.memory) ?? s.reading;
   }
 
   private async loadStatic(): Promise<void> {

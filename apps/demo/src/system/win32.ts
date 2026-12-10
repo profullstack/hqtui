@@ -1,6 +1,7 @@
 import os from "node:os";
 import type { Collector, SystemSample } from "./types.ts";
 import { baseSample, loadAverage, primaryInterface, push, ratePerSecond, sh } from "./common.ts";
+import { parseWindowsProcesses, takeReading } from "./apps.ts";
 
 /** One PowerShell round-trip per refresh; CIM covers CPU, memory, disk and net. */
 async function powershell(script: string): Promise<unknown> {
@@ -124,6 +125,11 @@ export class WindowsCollector implements Collector {
       state: "R",
       command: String(row.ProcessName),
     }));
+
+    // Every process, not the forty above: WorkingSet64, because the older
+    // property wraps round at two gigabytes.
+    const all = await powershell("Get-Process | Select-Object ProcessName,WorkingSet64");
+    s.reading = takeReading(parseWindowsProcesses(asArray(all)), s.memory) ?? s.reading;
   }
 
   current(): SystemSample {

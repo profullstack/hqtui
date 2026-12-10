@@ -9,3 +9,4 @@ export { themesScreen } from "./themes.ts";
 export { inputScreen } from "./input.ts";
 export { stressScreen } from "./stress.ts";
 export { worldScreen } from "./world.ts";
+export { memoryScreen } from "./memory.ts";
