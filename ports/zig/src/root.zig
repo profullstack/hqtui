@@ -21,7 +21,13 @@ pub const capabilities = @import("capabilities.zig");
 pub const color = @import("color.zig");
 pub const diff = @import("diff.zig");
 pub const graphics = @import("graphics.zig");
+pub const filter = @import("filter.zig");
 pub const input = @import("input.zig");
+pub const keymap = @import("keymap.zig");
+pub const markdown = @import("markdown.zig");
+pub const motion = @import("motion.zig");
+pub const richtext = @import("richtext.zig");
+pub const text_edit = @import("text_edit.zig");
 pub const layout = @import("layout.zig");
 pub const surface = @import("surface.zig");
 pub const terminal = @import("terminal.zig");
@@ -80,6 +86,36 @@ pub const Interaction = ui.Interaction;
 pub const PanelOptions = ui.PanelOptions;
 pub const Span = ui.Span;
 
+pub const FixedStep = motion.FixedStep;
+pub const Spring = motion.Spring;
+pub const Transition = motion.Transition;
+
+pub const LineFilter = filter.LineFilter;
+pub const findMatch = filter.findMatch;
+pub const fuzzyFilter = filter.fuzzyFilter;
+pub const fuzzyMatch = filter.fuzzyMatch;
+pub const highlightMatches = filter.highlightMatches;
+
+pub const Binding = keymap.Binding;
+pub const Keymap = keymap.Keymap;
+
+/// Styled text. `Span` was already the cells a grid child covers.
+pub const TextLine = richtext.Line;
+pub const TextSpan = richtext.Span;
+pub const markdownLines = markdown.markdownLines;
+pub const markdownSpans = markdown.markdownSpans;
+
+pub const TextEditState = text_edit.TextEditState;
+pub const editText = text_edit.editText;
+pub const insertText = text_edit.insertText;
+
+pub const PixelCanvas = graphics.PixelCanvas;
+pub const PixelImage = graphics.PixelImage;
+pub const PixelsBody = ui.PixelsBody;
+pub const Shader = graphics.Shader;
+pub const Sprite = graphics.Sprite;
+pub const Tilemap = graphics.Tilemap;
+
 pub const App = app.App;
 pub const AppOptions = app.Options;
 pub const FrameStats = app.FrameStats;
@@ -98,4 +134,5 @@ test {
     _ = @import("conformance_widgets.zig");
     _ = @import("conformance_screen.zig");
     _ = @import("conformance_input.zig");
+    _ = @import("conformance_kit.zig");
 }

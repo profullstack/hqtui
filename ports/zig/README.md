@@ -187,6 +187,38 @@ empty bar in all five implementations.
 Everything else — layout, widgets, colors, glyph selection, escape output — is
 identical, and the conformance suite is what says so.
 
+## Kit
+
+Beyond the dashboard widgets, the library has what a whole app needs:
+
+| | |
+|---|---|
+| `Spring`, `Transition`, `FixedStep` | motion that you step with the seconds that passed |
+| `findMatch`, `fuzzyFilter`, `highlightMatches`, `LineFilter` | search as you type, a million lines at a time |
+| `Keymap` | named bindings with scopes, and the help text for free |
+| `markdownLines`, `ui.markdown` | Markdown as styled lines, finished or still streaming |
+| `ui.slider`, `ui.choices`, `ui.textArea`, `ui.scrollArea` | form controls |
+| `ui.pixels`, `ui.shader`, `ui.image` | full color, two pixels to a cell |
+| `graphics.Sprite`, `graphics.Tilemap` | pixel art, and tile collision for games |
+
+A control draws your state and gives back the new one; keys go through a pure
+function and the mouse through the app:
+
+```zig
+const range: hqtui.widgets.SliderOptions = .{ .value = self.volume, .label = "vol" };
+try ui.slider(range, "vol");
+// ... in the loop:
+if (hqtui.widgets.sliderKey(self.volume, key, .{})) |v| self.volume = v;
+if (app.sliderValue("vol", range)) |v| self.volume = v;    // click or drag
+if (app.clickedChoice("pick", choices)) |i| {
+    self.state = try hqtui.widgets.choiceClick(arena, self.state, i, choices.items, .{});
+}
+```
+
+Functions that build lists of lines or a new text value allocate and do not
+track the pieces, so give them an arena. The frame's is `ui.ctx.allocator`; state
+that outlives a frame wants one of your own. Positions in text are byte offsets.
+
 ## Terminal handling
 
 Zig's standard library carries the whole POSIX layer this needs, which makes

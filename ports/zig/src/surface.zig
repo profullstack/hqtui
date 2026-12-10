@@ -6,6 +6,7 @@ const std = @import("std");
 const buffer_mod = @import("buffer.zig");
 const color_mod = @import("color.zig");
 const layout = @import("layout.zig");
+const richtext = @import("richtext.zig");
 const theme_mod = @import("theme.zig");
 const unicode = @import("unicode.zig");
 
@@ -319,6 +320,40 @@ pub const Surface = struct {
             written += g.width;
         }
         return written;
+    }
+
+    /// Draw a styled line at local (x, y), cut with an ellipsis when it does not
+    /// fit. `options` is the style under each span's own. Returns columns written.
+    pub fn spans(self: Surface, x: isize, y: isize, line: richtext.Line, options: TextOptions) usize {
+        const ay = self.rect.y + y;
+        if (ay < self.clip.y or ay >= self.clip.y + @as(isize, @intCast(self.clip.height))) return 0;
+        const room: usize = @intCast(@max(0, @as(isize, @intCast(self.width())) - x));
+        const limit = @min(room, options.max_width orelse room);
+        if (limit == 0) return 0;
+        const cut = options.ellipsis and richtext.lineWidth(line) > limit;
+        const most = if (cut) limit - 1 else limit;
+
+        const base = options.style();
+        const clip_end = self.clip.x + @as(isize, @intCast(self.clip.width));
+        var style = richtext.spanStyle(if (line.len > 0) line[0] else .{ .text = "" }, base);
+        var cx = self.rect.x + x;
+        var written: usize = 0;
+        for (line) |span| {
+            if (written >= most) break;
+            var it = unicode.graphemes(span.text);
+            while (it.next()) |g| {
+                if (written + g.width > most) break;
+                style = richtext.spanStyle(span, base);
+                if (cx >= self.clip.x and cx + @as(isize, @intCast(g.width)) <= clip_end) {
+                    _ = self.buffer.setCell(cx, ay, g.value, style);
+                }
+                cx += @intCast(g.width);
+                written += g.width;
+            }
+        }
+        if (!cut) return written;
+        if (cx >= self.clip.x and cx < clip_end) _ = self.buffer.setCell(cx, ay, '…', style);
+        return written + 1;
     }
 
     /// Text positioned within the full surface width.

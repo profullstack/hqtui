@@ -45,7 +45,9 @@ const buffer_mod = @import("buffer.zig");
 const capabilities_mod = @import("capabilities.zig");
 const color_mod = @import("color.zig");
 const graphics = @import("graphics.zig");
+const input_mod = @import("input.zig");
 const layout_mod = @import("layout.zig");
+const markdown_mod = @import("markdown.zig");
 const surface_mod = @import("surface.zig");
 const theme_mod = @import("theme.zig");
 const unicode = @import("unicode.zig");
@@ -72,6 +74,60 @@ pub const HitRegion = struct {
     /// Rows of header the widget draws above its body, so a click on row 0 of a
     /// table is understood as the header rather than the first row.
     header_rows: usize = 0,
+    /// Takes drags: every move from a press inside it until the button comes up.
+    draggable: bool = false,
+};
+
+/// Where a drag has got to, in the region's own cells. It may be outside the
+/// region: holding the button and sliding off a control is how people use one.
+pub const Drag = struct { id: []const u8, x: isize, y: isize, width: usize, phase: enum { start, move, end } };
+
+/// Remembers which region the button went down in, so a drag goes on reaching
+/// it after the pointer has left.
+pub const PointerCapture = struct {
+    id_buf: [256]u8 = undefined,
+    id_len: usize = 0,
+    rect: ?Rect = null,
+
+    /// The drag a mouse event is part of, or null when it is not part of one.
+    /// The id is valid until the next press.
+    pub fn feed(self: *PointerCapture, regions: []const HitRegion, event: input_mod.MouseEvent) ?Drag {
+        switch (event.action) {
+            .drag => return self.at(event, .move),
+            .release => {
+                defer self.rect = null;
+                return self.at(event, .end);
+            },
+            .press => {},
+            else => return null,
+        }
+        self.rect = null;
+        if (event.button != .left) return null;
+        var i = regions.len;
+        while (i > 0) {
+            i -= 1;
+            const region = regions[i];
+            if (!region.rect.contains(@intCast(event.x), @intCast(event.y))) continue;
+            // The topmost region takes the press, whether or not it drags.
+            if (!region.draggable or region.id.len > self.id_buf.len) return null;
+            @memcpy(self.id_buf[0..region.id.len], region.id);
+            self.id_len = region.id.len;
+            self.rect = region.rect;
+            return self.at(event, .start);
+        }
+        return null;
+    }
+
+    fn at(self: *const PointerCapture, event: input_mod.MouseEvent, phase: @FieldType(Drag, "phase")) ?Drag {
+        const rect = self.rect orelse return null;
+        return .{
+            .id = self.id_buf[0..self.id_len],
+            .x = @as(isize, @intCast(event.x)) - rect.x,
+            .y = @as(isize, @intCast(event.y)) - rect.y,
+            .width = rect.width,
+            .phase = phase,
+        };
+    }
 };
 
 /// What a control reported this frame.
@@ -79,6 +135,7 @@ pub const Interaction = union(enum) {
     clicked: struct { id: []const u8, x: usize, y: usize },
     scrolled: struct { id: []const u8, delta: i32 },
     hovered: struct { id: []const u8, x: usize, y: usize },
+    dragged: Drag,
     /// Enter or Space on the focused control.
     activated: struct { id: []const u8 },
 
@@ -164,6 +221,11 @@ pub const Ctx = struct {
             self.allocator,
             .{ .id = id, .rect = rect, .header_rows = header_rows },
         ) catch {};
+    }
+
+    /// A region that takes drags as well as clicks.
+    pub fn hitDrag(self: *Ctx, id: []const u8, rect: Rect) void {
+        self.hits.append(self.allocator, .{ .id = id, .rect = rect, .draggable = true }) catch {};
     }
 
     pub fn focusCount(self: Ctx) usize {
@@ -364,6 +426,42 @@ pub const CanvasBody = struct {
     }
 };
 
+/// Full-color pixel drawing, two to a cell, onto a canvas sized to the region.
+pub const PixelsBody = struct {
+    ctx: ?*anyopaque = null,
+    call: ?*const fn (?*anyopaque, *graphics.PixelCanvas) anyerror!void = null,
+
+    pub fn with(
+        ctx: anytype,
+        comptime f: fn (@TypeOf(ctx), *graphics.PixelCanvas) anyerror!void,
+    ) PixelsBody {
+        comptime std.debug.assert(@typeInfo(@TypeOf(ctx)) == .pointer);
+        const Shim = struct {
+            fn call(erased: ?*anyopaque, canvas: *graphics.PixelCanvas) anyerror!void {
+                try f(@ptrCast(@alignCast(erased)), canvas);
+            }
+        };
+        return .{ .ctx = @constCast(@ptrCast(ctx)), .call = Shim.call };
+    }
+
+    pub fn plain(comptime f: fn (*graphics.PixelCanvas) anyerror!void) PixelsBody {
+        const Shim = struct {
+            fn call(_: ?*anyopaque, canvas: *graphics.PixelCanvas) anyerror!void {
+                try f(canvas);
+            }
+        };
+        return .{ .call = Shim.call };
+    }
+};
+
+/// How a Markdown document is scrolled: `ScrollAreaOptions` without the lines.
+pub const MarkdownOptions = struct {
+    offset: usize = 0,
+    stick_to_end: bool = false,
+    scrollbar: bool = true,
+    fg: ?Color = null,
+};
+
 // -------------------------------------------------------------------- nodes
 
 /// Everything a container can hold, resolved once the layout is solved.
@@ -410,6 +508,15 @@ const Node = union(enum) {
     select: struct { options: w.SelectOptions, id: []const u8 },
     text_input: struct { options: w.TextInputOptions, id: []const u8 },
     tabs: struct { options: w.TabsOptions, id: []const u8 },
+    slider: struct { options: w.SliderOptions, id: []const u8 },
+    choices: struct { options: w.ChoicesOptions, id: []const u8 },
+    text_area: struct { options: w.TextAreaOptions, id: []const u8 },
+    scroll_area: struct { options: w.ScrollAreaOptions, id: []const u8 },
+    markdown: struct { source: []const u8, options: MarkdownOptions, id: []const u8 },
+
+    pixels: PixelsBody,
+    image: graphics.PixelImage,
+    shader: struct { shader: graphics.Shader, time: f64 },
 
     free: DrawBody,
     canvas: struct { color: ?Color, body: CanvasBody },
@@ -546,6 +653,51 @@ fn drawNode(ctx: *Ctx, s: Surface, node: Node) anyerror!void {
                 x += @intCast(width);
             }
         },
+
+        .slider => |n| {
+            w.drawSlider(s, n.options);
+            if (n.id.len > 0 and !n.options.disabled) ctx.hitDrag(n.id, s.hitRect());
+        },
+        .choices => |n| {
+            w.drawChoices(s, n.options);
+            if (n.id.len > 0) ctx.hit(n.id, s.hitRect(), 0);
+        },
+        .text_area => |n| {
+            try w.drawTextArea(allocator, s, n.options);
+            if (n.id.len > 0) ctx.hit(n.id, s.hitRect(), 0);
+        },
+        .scroll_area => |n| {
+            w.drawScrollArea(s, n.options);
+            if (n.id.len > 0) ctx.hit(n.id, s.hitRect(), 0);
+        },
+        .markdown => |n| {
+            // A column short of the edge, so a scrollbar never covers a letter.
+            const lines = try markdown_mod.markdownLines(allocator, n.source, @max(1, s.width() -| 1), s.theme);
+            const shown = try allocator.alloc(w.ScrollLine, lines.len);
+            for (shown, lines) |*out, line| out.* = .{ .spans = line };
+            w.drawScrollArea(s, .{
+                .lines = shown,
+                .offset = n.options.offset,
+                .stick_to_end = n.options.stick_to_end,
+                .scrollbar = n.options.scrollbar,
+                .fg = n.options.fg,
+            });
+            if (n.id.len > 0) ctx.hit(n.id, s.hitRect(), 0);
+        },
+
+        .pixels => |body| {
+            var canvas = try graphics.PixelCanvas.init(allocator, s.width(), s.height() * 2);
+            defer canvas.deinit();
+            if (body.call) |f| try f(body.ctx, &canvas);
+            graphics.drawPixels(s, canvas, 0, 0);
+        },
+        .image => |picture| {
+            var canvas = try graphics.PixelCanvas.init(allocator, s.width(), s.height() * 2);
+            defer canvas.deinit();
+            canvas.image(picture);
+            graphics.drawPixels(s, canvas, 0, 0);
+        },
+        .shader => |n| try graphics.drawShader(allocator, s, n.time, n.shader),
 
         .free => |body| {
             if (body.call) |f| try f(body.ctx, s);
@@ -972,6 +1124,42 @@ pub const Container = struct {
         try self.add(self.leaf(1), .{ .tabs = .{ .options = options, .id = id } });
     }
 
+    /// `label ━━━●─── 42`. Feed keys through `widgets.sliderKey`; read the
+    /// mouse back with `app.sliderValue(id, options)`.
+    pub fn slider(self: *Container, options: w.SliderOptions, id: []const u8) !void {
+        var o = options;
+        if (!o.focused) o.focused = self.ctx.registerFocus(id);
+        try self.add(self.leaf(1), .{ .slider = .{ .options = o, .id = id } });
+    }
+
+    /// Radio buttons, or checkboxes with `multiple`. Feed keys through
+    /// `widgets.choiceKey`; read a click back with `app.clickedChoice(id, options)`.
+    pub fn choices(self: *Container, options: w.ChoicesOptions, id: []const u8) !void {
+        var o = options;
+        if (!o.focused) o.focused = self.ctx.registerFocus(id);
+        try self.add(self.leaf(o.items.len), .{ .choices = .{ .options = o, .id = id } });
+    }
+
+    /// Several lines of text with a caret. Feed keys through
+    /// `widgets.editTextArea`.
+    pub fn textArea(self: *Container, options: w.TextAreaOptions, id: []const u8) !void {
+        var o = options;
+        if (!o.focused) o.focused = self.ctx.registerFocus(id);
+        try self.add(self.filling(), .{ .text_area = .{ .options = o, .id = id } });
+    }
+
+    /// A window onto lines you have wrapped yourself. The wheel reports as
+    /// `app.scrolled(id)`.
+    pub fn scrollArea(self: *Container, options: w.ScrollAreaOptions, id: []const u8) !void {
+        try self.add(self.filling(), .{ .scroll_area = .{ .options = options, .id = id } });
+    }
+
+    /// Markdown, scrolled by `offset` lines, or pinned to its end with
+    /// `stick_to_end`.
+    pub fn markdown(self: *Container, source: []const u8, options: MarkdownOptions, id: []const u8) !void {
+        try self.add(self.filling(), .{ .markdown = .{ .source = source, .options = options, .id = id } });
+    }
+
     // ---------------------------------------------------------- overlays
 
     /// A centred dialog drawn above everything else this frame.
@@ -997,6 +1185,24 @@ pub const Container = struct {
     /// A Braille pixel canvas sized to the region, blitted when you are done.
     pub fn canvas(self: *Container, tint: ?Color, body: CanvasBody) !void {
         try self.add(self.filling(), .{ .canvas = .{ .color = tint, .body = body } });
+    }
+
+    /// Full-color pixels, two to a cell, sized to the region.
+    pub fn pixels(self: *Container, body: PixelsBody) !void {
+        try self.add(self.filling(), .{ .pixels = body });
+    }
+
+    /// A color for every pixel. `time` is in seconds; null is the seconds since
+    /// the app started.
+    pub fn shader(self: *Container, body: graphics.Shader, time: ?f64) !void {
+        const now = time orelse @as(f64, @floatFromInt(self.ctx.elapsed)) / 1000;
+        try self.add(self.filling(), .{ .shader = .{ .shader = body, .time = now } });
+    }
+
+    /// A picture, scaled to fit with its shape kept. Works in any truecolor
+    /// terminal.
+    pub fn image(self: *Container, picture: graphics.PixelImage) !void {
+        try self.add(self.filling(), .{ .image = picture });
     }
 };
 

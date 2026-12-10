@@ -48,6 +48,7 @@ const surface_mod = @import("surface.zig");
 const terminal_mod = @import("terminal.zig");
 const theme_mod = @import("theme.zig");
 const ui = @import("ui.zig");
+const widgets = @import("widgets.zig");
 
 const Capabilities = capabilities_mod.Capabilities;
 const Color = color_mod.Color;
@@ -115,6 +116,7 @@ pub const App = struct {
     focus_ids: []const []const u8 = &.{},
     hits: []const HitRegion = &.{},
     interactions: std.ArrayList(Interaction) = .empty,
+    pointer: ui.PointerCapture = .{},
 
     pub fn init(allocator: std.mem.Allocator, options: Options) !App {
         var term = Terminal.init(allocator, options.terminal);
@@ -285,6 +287,13 @@ pub const App = struct {
     }
 
     fn dispatchMouse(self: *App, event: MouseEvent) !void {
+        if (self.pointer.feed(self.hits, event)) |drag| {
+            var kept = drag;
+            kept.id = try self.keepId(drag.id);
+            try self.record(.{ .dragged = kept });
+            // A press that starts a drag is still a press on what it hit.
+            if (drag.phase != .start) return;
+        }
         // Later regions are drawn on top, so hit-test in reverse.
         var i = self.hits.len;
         while (i > 0) {
@@ -344,6 +353,44 @@ pub const App = struct {
             else => {},
         };
         return null;
+    }
+
+    /// Where a drag that began on this control has got to, if it moved. Only
+    /// sliders, and regions added with `Ctx.hitDrag`, take drags.
+    pub fn dragged(self: App, id: []const u8) ?ui.Drag {
+        var last: ?ui.Drag = null;
+        for (self.interactions.items) |i| switch (i) {
+            .dragged => |drag| if (std.mem.eql(u8, drag.id, id)) {
+                last = drag;
+            },
+            else => {},
+        };
+        return last;
+    }
+
+    /// The value a click or a drag left a slider at, when there was one. Pass
+    /// the options it was drawn with.
+    pub fn sliderValue(self: App, id: []const u8, options: widgets.SliderOptions) ?f64 {
+        var value: ?f64 = null;
+        for (self.interactions.items) |i| switch (i) {
+            // Letting go is not a move, and the pointer may be anywhere by then.
+            .dragged => |drag| if (drag.phase != .end and std.mem.eql(u8, drag.id, id)) {
+                value = widgets.sliderValueAt(drag.x, drag.width, options);
+            },
+            else => {},
+        };
+        return value;
+    }
+
+    /// Which of a list of choices was clicked. Pass the options it was drawn
+    /// with, and give the index to `widgets.choiceClick`.
+    pub fn clickedChoice(self: App, id: []const u8, options: widgets.ChoicesOptions) ?usize {
+        const row = self.clickedRow(id) orelse return null;
+        const rows = for (self.hits) |hit| {
+            if (std.mem.eql(u8, hit.id, id)) break hit.rect.height;
+        } else return null;
+        const index = widgets.choicesOffset(rows, options) + row;
+        return if (index < options.items.len) index else null;
     }
 
     /// Build one frame and push the difference to the terminal.

@@ -3,6 +3,7 @@
 //! drawing inside a `draw` escape hatch.
 
 pub const controls = @import("widgets/controls.zig");
+pub const forms = @import("widgets/forms.zig");
 pub const meters = @import("widgets/meters.zig");
 pub const calendar = @import("widgets/calendar.zig");
 pub const chart = @import("widgets/chart.zig");
@@ -89,6 +90,31 @@ pub const scrollbarThumb = scrollbar.thumb;
 pub const drawTable = table.drawTable;
 pub const drawTree = table.drawTree;
 pub const resolveOffset = table.resolveOffset;
+
+pub const AreaRow = forms.AreaRow;
+pub const Choice = forms.Choice;
+pub const ChoiceOptions = forms.ChoiceOptions;
+pub const ChoiceState = forms.ChoiceState;
+pub const ChoicesOptions = forms.ChoicesOptions;
+pub const ScrollAreaOptions = forms.ScrollAreaOptions;
+pub const ScrollLine = forms.ScrollLine;
+pub const SliderOptions = forms.SliderOptions;
+pub const SliderRange = forms.SliderRange;
+pub const TextAreaOptions = forms.TextAreaOptions;
+pub const choiceClick = forms.choiceClick;
+pub const choiceKey = forms.choiceKey;
+pub const choicesOffset = forms.choicesOffset;
+pub const drawChoices = forms.drawChoices;
+pub const drawScrollArea = forms.drawScrollArea;
+pub const drawSlider = forms.drawSlider;
+pub const drawTextArea = forms.drawTextArea;
+pub const editTextArea = forms.editTextArea;
+pub const insertLines = forms.insertLines;
+pub const sliderKey = forms.sliderKey;
+pub const sliderSnap = forms.sliderSnap;
+pub const sliderValueAt = forms.sliderValueAt;
+pub const textAreaRows = forms.textAreaRows;
+pub const textAreaWidth = forms.textAreaWidth;
 
 pub const ButtonOptions = controls.ButtonOptions;
 pub const ButtonVariant = controls.ButtonVariant;
