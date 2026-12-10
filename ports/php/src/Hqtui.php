@@ -33,6 +33,7 @@ const char *hqb_poll(hqb_scene *, int);
 int hqb_interrupted(void);
 void hqb_close(hqb_scene *);
 int hqb_demo(const char *, size_t);
+const char *hqb_kit(const char *, const char *, size_t);
 C, $path);
         if ($api->hqb_abi_version() !== 1) throw new \RuntimeException('Unsupported native ABI');
         return self::$api = $api;
@@ -49,6 +50,26 @@ C, $path);
         if ($status < 0) throw new \RuntimeException(self::string(self::api()->hqb_error()));
         return $status;
     }
+}
+
+/**
+ * The kit's pure functions: what a key does to a control's state, and text
+ * worked out for a widget. See ports/bindings/PROTOCOL.md.
+ */
+final class Kit {
+    public static function call(string $name, array $arguments): mixed {
+        $json = json_encode((object)$arguments, JSON_THROW_ON_ERROR);
+        return json_decode(Native::string(Native::check(Native::api()->hqb_kit($name, $json, strlen($json)))), true, 512, JSON_THROW_ON_ERROR);
+    }
+    /** The items that match, best first. */
+    public static function fuzzyFilter(array $items, string $query): array { return self::call('fuzzy_filter', ['items'=>array_values($items), 'query'=>$query]); }
+    /** Lines for a scrollArea. */
+    public static function markdownLines(string $text, int $width=80, string $theme='dark'): array { return self::call('markdown_lines', ['text'=>$text, 'width'=>$width, 'theme'=>$theme]); }
+    /** What a key makes of a control's state, or null when the key is not its own. */
+    public static function sliderKey(float $value, string $key, array $range=[]): int|float|null { return self::call('slider_key', ['value'=>$value, 'key'=>$key, ...$range]); }
+    public static function choiceKey(array $items, string $key, array $state=[]): ?array { return self::call('choice_key', ['items'=>$items, 'key'=>$key, ...$state]); }
+    public static function textAreaKey(string $value, int $cursor, string $key, int $width): ?array { return self::call('text_area_key', ['value'=>$value, 'cursor'=>$cursor, 'key'=>$key, 'width'=>$width]); }
+    public static function textAreaInsert(string $value, int $cursor, string $text): array { return self::call('text_area_insert', ['value'=>$value, 'cursor'=>$cursor, 'text'=>$text]); }
 }
 
 final class UI implements \JsonSerializable {
@@ -91,6 +112,12 @@ final class UI implements \JsonSerializable {
     public function label(string $text, array $o = []): self { return $this->add('label', ['text'=>$text, ...$o]); }
     public function heading(string $text, array $o = []): self { return $this->add('heading', ['text'=>$text, ...$o]); }
     public function meters(array $items, array $o = []): self { return $this->add('meters', ['items'=>$items, ...$o]); }
+    public function slider(float $value, array $o = []): self { return $this->add('slider', ['value'=>$value, ...$o]); }
+    public function choices(array $items, array $o = []): self { return $this->add('choices', ['items'=>$items, ...$o]); }
+    public function textArea(string $value, array $o = []): self { return $this->add('textarea', ['value'=>$value, ...$o]); }
+    public function markdown(string $text, array $o = []): self { return $this->add('markdown', ['text'=>$text, ...$o]); }
+    public function scrollArea(array $lines, array $o = []): self { return $this->add('scrollarea', ['lines'=>$lines, ...$o]); }
+    public function pixels(int $width, array $colors, array $o = []): self { return $this->add('pixels', ['width'=>$width, 'colors'=>$colors, ...$o]); }
     // Overlays take the whole screen, so they carry no size and are drawn last.
     public function modal(array $o = []): self { return $this->add('modal', $o); }
     public function commandPalette(array $o = []): self { return $this->add('commandpalette', $o); }

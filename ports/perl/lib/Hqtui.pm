@@ -28,6 +28,7 @@ sub native {
     $f->attach([hqb_interrupted=>'_interrupted'],[]=>'int');
     $f->attach([hqb_close=>'_close'],['opaque']=>'void');
     $f->attach([hqb_demo=>'_demo'],['string','size_t']=>'int');
+    $f->attach([hqb_kit=>'_kit'],['string','string','size_t']=>'string');
     _abi()==1 or die "Unsupported native ABI\n";
     return $ffi=$f;
 }
@@ -38,6 +39,20 @@ sub demo {
     my ($args)=@_; native(); my $json=json($args);
     my $code=_demo($json,length($json)); $code>=0 or die _error()."\n"; return $code;
 }
+
+# The kit's pure functions: what a key does to a control's state (undef when the
+# key is not its own), and text worked out for a widget. See
+# ports/bindings/PROTOCOL.md. Strings are characters in and out.
+sub kit {
+    my ($name,%arguments)=@_; native(); my $json=json(\%arguments);
+    return JSON::PP->new->utf8->allow_nonref->decode(checked(_kit($name,$json,length($json))));
+}
+sub fuzzy_filter { my ($items,$query)=@_; return kit('fuzzy_filter',items=>$items,query=>"$query"); }
+sub markdown_lines { my ($text,%o)=@_; return kit('markdown_lines',text=>$text,%o); }
+sub slider_key { my ($value,$key,%range)=@_; return kit('slider_key',value=>$value+0,key=>"$key",%range); }
+sub choice_key { my ($items,$key,%state)=@_; return kit('choice_key',items=>$items,key=>"$key",%state); }
+sub text_area_key { my ($value,$cursor,$key,%o)=@_; return kit('text_area_key',value=>"$value",cursor=>$cursor+0,key=>"$key",%o); }
+sub text_area_insert { my ($value,$cursor,$text)=@_; return kit('text_area_insert',value=>"$value",cursor=>$cursor+0,text=>"$text"); }
 
 package Hqtui::UI;
 sub new { my ($class,%options)=@_; bless {type=>'col',%options,children=>[]},$class; }
@@ -76,6 +91,12 @@ sub statusbar { my ($s,$items,%o)=@_; $s->add('statusbar',items=>$items,%o); }
 sub label { my ($s,$text,%o)=@_; $s->add('label',text=>$text,%o); }
 sub heading { my ($s,$text,%o)=@_; $s->add('heading',text=>$text,%o); }
 sub meters { my ($s,$items,%o)=@_; $s->add('meters',items=>$items,%o); }
+sub slider { my ($s,$value,%o)=@_; $s->add('slider',value=>$value,%o); }
+sub choices { my ($s,$items,%o)=@_; $s->add('choices',items=>$items,%o); }
+sub text_area { my ($s,$value,%o)=@_; $s->add('textarea',value=>$value,%o); }
+sub markdown { my ($s,$text,%o)=@_; $s->add('markdown',text=>$text,%o); }
+sub scroll_area { my ($s,$lines,%o)=@_; $s->add('scrollarea',lines=>$lines,%o); }
+sub pixels { my ($s,$width,$colors,%o)=@_; $s->add('pixels',width=>$width,colors=>$colors,%o); }
 # Overlays take the whole screen, so they carry no size and are drawn last.
 sub modal { my ($s,%o)=@_; $s->add('modal',%o); }
 sub command_palette { my ($s,%o)=@_; $s->add('commandpalette',%o); }

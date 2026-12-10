@@ -14,7 +14,7 @@ if(HQTUI_LTO)
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
 endif()
 add_library(hqtui_cpp INTERFACE)
-add_library(hqtui_cpp_widgets src/widgets.cpp src/scrollbar.cpp src/chart.cpp src/calendar.cpp src/canvas.cpp src/shadow.cpp src/world.cpp src/world_data.cpp)
+add_library(hqtui_cpp_widgets src/widgets.cpp src/scrollbar.cpp src/chart.cpp src/calendar.cpp src/canvas.cpp src/shadow.cpp src/world.cpp src/world_data.cpp src/richtext.cpp src/filter.cpp src/keymap.cpp src/markdown.cpp src/pixels.cpp src/forms.cpp)
 set_target_properties(hqtui_cpp_widgets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(hqtui_cpp_widgets PUBLIC cxx_std_17)
 if(MSVC)
@@ -107,6 +107,13 @@ if(BUILD_TESTING)
     add_test(NAME cpp_conformance_widgets
              COMMAND hqtui_cpp_conformance_widgets
                      ${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fixtures/widgets.json)
+
+    add_executable(hqtui_cpp_conformance_kit tests/conformance_kit.cpp)
+    target_include_directories(hqtui_cpp_conformance_kit PRIVATE demo)
+    target_link_libraries(hqtui_cpp_conformance_kit PRIVATE hqtui::cpp)
+    add_test(NAME cpp_conformance_kit
+             COMMAND hqtui_cpp_conformance_kit
+                     ${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fixtures/kit.json)
 
     add_executable(hqtui_cpp_test tests/core.cpp)
     target_link_libraries(hqtui_cpp_test PRIVATE hqtui::cpp)

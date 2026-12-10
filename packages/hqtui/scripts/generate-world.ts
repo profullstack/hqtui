@@ -254,9 +254,9 @@ write(
   "ports/cpp/src/world_data.cpp",
   `${banner("///")}\n#include <hqtui/widgets.hpp>\n\nnamespace hqtui {\nnamespace {\n\n` +
     `const double POOL[] = {\n${chunk(pool.map(real), 12)}\n};\n\n` +
-    `struct Span {\n  int at, length;\n};\n\n` +
-    `const Span RINGS[] = {\n${chunk(ringSpans.map(([a, n]) => `{${a},${n}}`), 8)}\n};\n\n` +
-    `const Span COUNTRIES[] = {\n${chunk(countrySpans.map(([a, n]) => `{${a},${n}}`), 8)}\n};\n\n` +
+    `struct Extent {\n  int at, length;\n};\n\n` +
+    `const Extent RINGS[] = {\n${chunk(ringSpans.map(([a, n]) => `{${a},${n}}`), 8)}\n};\n\n` +
+    `const Extent COUNTRIES[] = {\n${chunk(countrySpans.map(([a, n]) => `{${a},${n}}`), 8)}\n};\n\n` +
     `const char *const NAMES[] = {\n${chunk(countries.map((c) => quoted(c.name)), 4)}\n};\n\n` +
     `const char *const ISO[] = {\n${chunk(countries.map((c) => quoted(c.iso)), 12)}\n};\n\n` +
     `} // namespace\n\n` +
@@ -269,9 +269,9 @@ write(
     `    out.reserve(${countries.length});\n` +
     `    for (std::size_t i = 0; i < ${countries.length}; i++) {\n` +
     `      CountryOutline c;\n      c.name = NAMES[i];\n      c.iso = ISO[i];\n` +
-    `      const Span &cs = COUNTRIES[i];\n` +
+    `      const Extent &cs = COUNTRIES[i];\n` +
     `      for (int r = 0; r < cs.length; r++) {\n` +
-    `        const Span &rs = RINGS[cs.at + r];\n` +
+    `        const Extent &rs = RINGS[cs.at + r];\n` +
     `        c.rings.emplace_back(POOL + rs.at, POOL + rs.at + rs.length);\n` +
     `      }\n      out.push_back(std::move(c));\n    }\n    return out;\n  }();\n` +
     `  return countries;\n}\n\n} // namespace hqtui\n`,

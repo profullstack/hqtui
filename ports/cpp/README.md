@@ -93,3 +93,29 @@ cmake -S ports/cpp -B ports/cpp/build-sanitize -DCMAKE_BUILD_TYPE=Debug -DHQTUI_
 cmake --build ports/cpp/build-sanitize --parallel
 ctest --test-dir ports/cpp/build-sanitize --output-on-failure
 ```
+
+## Kit
+
+Pieces for building an app, all under `<hqtui/widgets.hpp>`, checked against
+every vector in `ports/conformance/fixtures/kit.json`:
+
+- `motion.hpp`: `Spring`, `Transition`, `FixedStep`, easings. Give them the
+  seconds that passed and read `value`.
+- `filter.hpp`: `find_match`, `highlight_matches`, `fuzzy_match`,
+  `fuzzy_filter`, and `LineFilter` for a million lines a slice at a time.
+- `keymap.hpp`: `Keymap`, named bindings with scopes and generated help.
+- `markdown.hpp`: `markdown_lines`, Markdown as lines of styled `Span`s.
+- `pixels.hpp`: `PixelCanvas`, sprites, shaders and a `Tilemap` to run into.
+- `forms.hpp`: slider, choices, text area and scroll area, each a drawing plus
+  a pure function from a key to a new state.
+
+```cpp
+ui.slider(volume, "volume");
+ui.choices(sizes, "sizes");
+ui.markdown(reply, {}, fr());
+ui.pixels([](PixelCanvas &px) { px.disc(8, 8, 6, rgb(255, 64, 64)); });
+
+// A click or a drag: find the region under the mouse, then ask the control.
+if (region.id == "volume")
+  volume.value = slider_value_at(x - region.rect.x, region.rect.width, volume);
+```

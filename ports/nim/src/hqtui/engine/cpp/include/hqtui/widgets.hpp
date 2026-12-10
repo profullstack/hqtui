@@ -4,6 +4,13 @@
 #include <cmath>
 #include <functional>
 #include <hqtui.hpp>
+#include <hqtui/filter.hpp>
+#include <hqtui/forms.hpp>
+#include <hqtui/keymap.hpp>
+#include <hqtui/markdown.hpp>
+#include <hqtui/motion.hpp>
+#include <hqtui/pixels.hpp>
+#include <hqtui/richtext.hpp>
 #include <optional>
 #include <vector>
 
@@ -946,6 +953,18 @@ public:
     nodes_.push_back({size, std::move(fn), false});
   }
 
+  /// As `draw`, listing where it landed under `id` when there is one.
+  void draw_region(Paint fn, Constraint size, std::string id) {
+    auto regions_ = regions;
+    draw(
+        [=](Surface s) {
+          fn(s);
+          if (regions_ && !id.empty())
+            regions_->push_back({s.rect(), id, 0});
+        },
+        size);
+  }
+
   /// As `draw`, for a child that draws its own border.
   void draw_bordered(Paint fn, Constraint size, bool bordered) {
     nodes_.push_back({size, std::move(fn), bordered});
@@ -1204,6 +1223,62 @@ public:
   }
   void status_bar(StatusBar o) {
     draw([=](Surface s) { draw_status_bar(s, o); }, cells(1));
+  }
+
+  // The kit. A control given an id is listed in `regions`, so a click or a
+  // drag inside its rectangle can be handed to `slider_value_at` or
+  // `choice_click`.
+
+  /// `label ━━━●─── 42`. Feed keys through `slider_key`.
+  void slider(Slider o, std::string id = {}) {
+    draw_region([=](Surface s) { draw_slider(s, o); }, cells(1), id);
+  }
+  /// Radio buttons, or checkboxes when `multiple`. Feed keys through
+  /// `choice_key`.
+  void choices(Choices o, std::string id = {}) {
+    draw_region([=](Surface s) { draw_choices(s, o); },
+                cells(int(o.items.size())), id);
+  }
+  /// Several lines of text with a caret. Feed keys through `edit_text_area`.
+  void text_area(TextArea o, Constraint size = fr(), std::string id = {}) {
+    draw_region([=](Surface s) { draw_text_area(s, o); }, size, id);
+  }
+  /// A window onto lines you have wrapped yourself.
+  void scroll_area(ScrollArea o, Constraint size = fr(), std::string id = {}) {
+    draw_region([=](Surface s) { draw_scroll_area(s, o); }, size, id);
+  }
+  /// Markdown, scrolled by `window.offset` lines, or pinned to its end with
+  /// `window.stick_to_end`.
+  void markdown(std::string source, ScrollArea window = {},
+                Constraint size = fr(), std::string id = {}) {
+    draw_region(
+        [=](Surface s) {
+          auto area = window;
+          // A column short of the edge, so a scrollbar never covers the last
+          // letter.
+          area.lines = markdown_lines(
+              source, std::max(1, s.rect().width - 1), theme(s));
+          draw_scroll_area(s, area);
+        },
+        size, id);
+  }
+  /// Full-color pixels, two to a cell, sized to the region.
+  void pixels(std::function<void(PixelCanvas &)> fn, Constraint size = fr()) {
+    draw(
+        [=](Surface s) {
+          PixelCanvas canvas(s.rect().width, s.rect().height * 2);
+          fn(canvas);
+          draw_pixels(s, canvas);
+        },
+        size);
+  }
+  /// A color for every pixel, from a function of where it is and the time.
+  void shader(Shader fn, double time, Constraint size = fr()) {
+    draw([=](Surface s) { draw_shader(s, time, fn); }, size);
+  }
+  /// A picture, scaled to fit with its shape kept.
+  void image(PixelImage o, Constraint size = fr()) {
+    pixels([=](PixelCanvas &canvas) { canvas.image(o); }, size);
   }
 };
 } // namespace hqtui

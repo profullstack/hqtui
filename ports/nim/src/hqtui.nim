@@ -37,6 +37,12 @@ const
 {.compile(engine / "cpp/src/shadow.cpp", cppFlags).}
 {.compile(engine / "cpp/src/world.cpp", cppFlags).}
 {.compile(engine / "cpp/src/world_data.cpp", cppFlags).}
+{.compile(engine / "cpp/src/richtext.cpp", cppFlags).}
+{.compile(engine / "cpp/src/filter.cpp", cppFlags).}
+{.compile(engine / "cpp/src/keymap.cpp", cppFlags).}
+{.compile(engine / "cpp/src/markdown.cpp", cppFlags).}
+{.compile(engine / "cpp/src/pixels.cpp", cppFlags).}
+{.compile(engine / "cpp/src/forms.cpp", cppFlags).}
 {.compile(engine / "cpp/demo/collect.cpp", cppFlags).}
 {.compile(engine / "cpp/demo/dashboard.cpp", cppFlags).}
 {.compile(engine / "cpp/demo/telemetry.cpp", cppFlags).}
@@ -66,6 +72,7 @@ proc hqb_poll(scene: pointer, timeout: cint): cstring
 proc hqb_interrupted(): cint
 proc hqb_close(scene: pointer)
 proc hqb_demo(arguments: cstring, length: csize_t): cint
+proc hqb_kit(name, arguments: cstring, length: csize_t): cstring
 {.pop.}
 
 type
@@ -140,6 +147,15 @@ proc demo*(arguments: seq[string] = commandLineParams()): int =
   let encoded = $(%arguments)
   result = int(hqb_demo(encoded.cstring, csize_t(encoded.len)))
   if result < 0: fail()
+
+proc kit*(name: string, arguments: JsonNode): JsonNode =
+  ## A pure function of the kit: what a key does to a control's state (JSON null
+  ## when the key is not its own), or text worked out for a widget. See
+  ## ports/bindings/PROTOCOL.md.
+  checkAbi()
+  validateCString(name)
+  let encoded = $arguments
+  parseJson(copied(hqb_kit(name.cstring, encoded.cstring, csize_t(encoded.len))))
 
 proc widget(kind: string, options: JsonNode): JsonNode =
   result = newJObject()
@@ -254,6 +270,44 @@ proc heading*(ui: UI, text:string, options: JsonNode = nil) =
 
 proc meters*(ui: UI, items:JsonNode, options: JsonNode = nil) =
   ui.add("meters", fields(options, ("items", %items)))
+
+proc slider*(ui: UI, value:float, options: JsonNode = nil) =
+  ui.add("slider", fields(options, ("value", %value)))
+
+proc choices*(ui: UI, items:JsonNode, options: JsonNode = nil) =
+  ui.add("choices", fields(options, ("items", %items)))
+
+proc textArea*(ui: UI, value:string, options: JsonNode = nil) =
+  ui.add("textarea", fields(options, ("value", %value)))
+
+proc markdown*(ui: UI, text:string, options: JsonNode = nil) =
+  ui.add("markdown", fields(options, ("text", %text)))
+
+proc scrollArea*(ui: UI, lines:JsonNode, options: JsonNode = nil) =
+  ui.add("scrollarea", fields(options, ("lines", %lines)))
+
+proc pixels*(ui: UI, width:int, colors:JsonNode, options: JsonNode = nil) =
+  ui.add("pixels", fields(options, ("width", %width), ("colors", %colors)))
+
+proc fuzzyFilter*(items: openArray[string], query: string): seq[string] =
+  ## The items that match, best first.
+  for item in kit("fuzzy_filter", %*{"items": %items, "query": query}): result.add(item.getStr)
+
+proc markdownLines*(text: string, width = 80, theme = "dark"): JsonNode =
+  ## Lines for a `scrollArea`.
+  kit("markdown_lines", %*{"text": text, "width": width, "theme": theme})
+
+proc sliderKey*(value: float, key: string, options: JsonNode = nil): JsonNode =
+  kit("slider_key", fields(options, ("value", %value), ("key", %key)))
+
+proc choiceKey*(items: JsonNode, key: string, options: JsonNode = nil): JsonNode =
+  kit("choice_key", fields(options, ("items", items), ("key", %key)))
+
+proc textAreaKey*(value: string, cursor: int, key: string, width: int): JsonNode =
+  kit("text_area_key", %*{"value": value, "cursor": cursor, "key": key, "width": width})
+
+proc textAreaInsert*(value: string, cursor: int, text: string): JsonNode =
+  kit("text_area_insert", %*{"value": value, "cursor": cursor, "text": text})
 
 proc modal*(ui: UI, options: JsonNode = nil) =
   ui.add("modal", options)

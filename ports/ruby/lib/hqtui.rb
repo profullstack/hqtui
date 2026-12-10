@@ -26,6 +26,7 @@ module Hqtui
       extern 'int hqb_interrupted()'
       extern 'void hqb_close(void*)'
       extern 'int hqb_demo(const char*, size_t)'
+      extern 'const char* hqb_kit(const char*, const char*, size_t)'
       raise Error, 'Unsupported native ABI' unless hqb_abi_version == 1
     end
   end
@@ -39,6 +40,21 @@ module Hqtui
     raise Error, native.hqb_error.to_s if status < 0
     status
   end
+  # A pure function of the kit: what a key does to a control, or text worked out
+  # for a widget. See ports/bindings/PROTOCOL.md for the functions.
+  def self.kit(name, **arguments)
+    encoded = JSON.generate(arguments)
+    JSON.parse(check(native.hqb_kit(name.to_s, encoded, encoded.bytesize)).to_s.force_encoding(Encoding::UTF_8))
+  end
+  # The items that match, best first.
+  def self.fuzzy_filter(items, query) = kit('fuzzy_filter', items: items, query: query)
+  # Lines for a scroll_area.
+  def self.markdown_lines(text, width: 80, theme: 'dark') = kit('markdown_lines', text: text, width: width, theme: theme)
+  # What a key makes of a control's state, or nil when the key is not its own.
+  def self.slider_key(value, key, **range) = kit('slider_key', value: value, key: key, **range)
+  def self.choice_key(items, key, **state) = kit('choice_key', items: items, key: key, **state)
+  def self.text_area_key(value, cursor, key, width:) = kit('text_area_key', value: value, cursor: cursor, key: key, width: width)
+  def self.text_area_insert(value, cursor, text) = kit('text_area_insert', value: value, cursor: cursor, text: text)
   class UI
     def initialize(type = 'col', **options)
       @node = { type: type, **options, children: [] }
@@ -84,6 +100,12 @@ module Hqtui
     def label(text, **options) = add('label', text: text, **options)
     def heading(text, **options) = add('heading', text: text, **options)
     def meters(items, **options) = add('meters', items: items, **options)
+    def slider(value, **options) = add('slider', value: value, **options)
+    def choices(items, **options) = add('choices', items: items, **options)
+    def text_area(value, **options) = add('textarea', value: value, **options)
+    def markdown(text, **options) = add('markdown', text: text, **options)
+    def scroll_area(lines, **options) = add('scrollarea', lines: lines, **options)
+    def pixels(width, colors, **options) = add('pixels', width: width, colors: colors, **options)
     # Overlays take the whole screen, so they carry no size and are drawn last.
     def modal(**options) = add('modal', **options)
     def command_palette(**options) = add('commandpalette', **options)
