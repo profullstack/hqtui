@@ -339,8 +339,22 @@ export function graphemes(text: string): Grapheme[] {
   return out;
 }
 
+/**
+ * Is every character printable ASCII? Then a column is a code unit: there is
+ * nothing to segment, nothing unsafe to drop, and nothing wide. Nearly all the
+ * text a terminal draws is, so it is worth one pass to skip the rest.
+ */
+export function isAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x20 || c > 0x7e) return false;
+  }
+  return true;
+}
+
 /** Display width of a string in terminal columns. */
 export function stringWidth(text: string): number {
+  if (isAscii(text)) return text.length;
   let w = 0;
   for (const g of graphemes(text)) w += g.width;
   return w;
@@ -352,6 +366,7 @@ export function truncate(text: string, max: number, ellipsis = "…"): string {
   if (stringWidth(text) <= max) return text;
   const ew = stringWidth(ellipsis);
   const limit = Math.max(0, max - ew);
+  if (isAscii(text)) return text.slice(0, limit) + ellipsis;
   let out = "";
   let w = 0;
   for (const g of graphemes(text)) {

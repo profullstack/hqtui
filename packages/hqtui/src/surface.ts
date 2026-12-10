@@ -1,7 +1,7 @@
 import { FrameBuffer, type Style, type Attributes } from "./buffer.ts";
 import { DEFAULT_COLOR, type Color } from "./color.ts";
 import { type Rect, inset, intersect, isEmpty, type Padding } from "./layout.ts";
-import { graphemes, stringWidth, truncate, fit } from "./unicode.ts";
+import { graphemes, isAscii, stringWidth, truncate, fit } from "./unicode.ts";
 import type { Theme } from "./theme.ts";
 import { fitSpans, spanStyle, spanWidth, truncateSpans, type SpanLine } from "./richtext.ts";
 
@@ -266,6 +266,13 @@ export class Surface {
     const style: Style = { fg: options.fg, bg: options.bg, attrs: options.attrs };
     let cx = this.rect.x + x;
     let written = 0;
+    if (isAscii(content)) {
+      const end = Math.min(content.length, limit);
+      for (let i = 0; i < end; i++, cx++) {
+        if (cx >= c.x && cx < c.x + c.width) this.buffer.setCell(cx, ay, content.charCodeAt(i), style);
+      }
+      return end;
+    }
     for (const g of graphemes(content)) {
       if (written + g.width > limit) break;
       if (cx >= c.x && cx + g.width <= c.x + c.width) {

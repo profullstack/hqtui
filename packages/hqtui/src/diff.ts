@@ -55,6 +55,26 @@ export interface EncoderOptions {
   relative?: boolean;
 }
 
+/** Rows compared at a time when looking for something to do. */
+const BLOCK = 8;
+
+type Cells = Uint32Array | Uint16Array;
+
+/**
+ * The same bytes? Where there is a Buffer this is memcmp, many times faster
+ * than a loop. A browser has none and gets the loop.
+ */
+function sameCells(a: Cells, b: Cells, from: number, to: number): boolean {
+  if (typeof Buffer !== "undefined") {
+    const size = a.BYTES_PER_ELEMENT;
+    const x = Buffer.from(a.buffer as ArrayBuffer, a.byteOffset + from * size, (to - from) * size);
+    const y = Buffer.from(b.buffer as ArrayBuffer, b.byteOffset + from * size, (to - from) * size);
+    return x.equals(y);
+  }
+  for (let i = from; i < to; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 /**
  * Turns two framebuffers into the smallest practical stream of escape sequences.
  * It keeps a model of the terminal's current pen so no redundant SGR is emitted.
@@ -62,6 +82,13 @@ export interface EncoderOptions {
 export class Encoder {
   private state: TerminalState = { x: -1, y: -1, known: false, fg: DEFAULT_COLOR, bg: DEFAULT_COLOR, attrs: 0 };
   private parts: string[] = [];
+  /** Plain characters waiting to go out in one piece. */
+  private run = new Uint16Array(0);
+  /** SGR for a color, kept because a screen uses a handful and repeats them. */
+  private fgCache = new Map<Color, string>();
+  private bgCache = new Map<Color, string>();
+  private cachedColors: Capabilities["colors"] | undefined;
+  private cachedMono = false;
   colors: Capabilities["colors"];
   monochrome: boolean;
   /** Screen position of buffer cell (0, 0). Ignored when `relative`. */
@@ -107,6 +134,35 @@ export class Encoder {
     return bg16(to16(col));
   }
 
+  /** The first `length` characters of the run, as text. */
+  private take(length: number): string {
+    // In pieces: a call takes only so many arguments.
+    if (length <= 4096) return String.fromCharCode.apply(null, this.run.subarray(0, length) as unknown as number[]);
+    let out = "";
+    for (let i = 0; i < length; i += 4096) {
+      out += String.fromCharCode.apply(null, this.run.subarray(i, Math.min(length, i + 4096)) as unknown as number[]);
+    }
+    return out;
+  }
+
+  private cachedFg(c: Color): string {
+    let seq = this.fgCache.get(c);
+    if (seq === undefined) {
+      if (this.fgCache.size >= 1024) this.fgCache.clear();
+      this.fgCache.set(c, (seq = this.fgSeq(c)));
+    }
+    return seq;
+  }
+
+  private cachedBg(c: Color): string {
+    let seq = this.bgCache.get(c);
+    if (seq === undefined) {
+      if (this.bgCache.size >= 1024) this.bgCache.clear();
+      this.bgCache.set(c, (seq = this.bgSeq(c)));
+    }
+    return seq;
+  }
+
   private applyStyle(fg: Color, bg: Color, attrs: number): void {
     const s = this.state;
     if (s.fg === fg && s.bg === bg && s.attrs === attrs) return;
@@ -135,11 +191,11 @@ export class Encoder {
     }
 
     if (s.fg !== fg) {
-      this.parts.push(this.fgSeq(fg));
+      this.parts.push(this.cachedFg(fg));
       s.fg = fg;
     }
     if (s.bg !== bg) {
-      this.parts.push(this.bgSeq(bg));
+      this.parts.push(this.cachedBg(bg));
       s.bg = bg;
     }
   }
@@ -224,15 +280,35 @@ export class Encoder {
     const pb = prev.bg;
     const pa = prev.attrs;
 
+    if (this.cachedColors !== this.colors || this.cachedMono !== this.monochrome) {
+      this.cachedColors = this.colors;
+      this.cachedMono = this.monochrome;
+      this.fgCache.clear();
+      this.bgCache.clear();
+    }
+
+    let restyled = true;
+    if (this.run.length < w) this.run = new Uint16Array(w);
+    const run = this.run;
     for (let y = 0; y < h; y++) {
       const rowStart = y * w;
+      if (!repaint && y % BLOCK === 0) {
+        const to = Math.min(h, y + BLOCK) * w;
+        // Often only the text moved: then the colors need no second look.
+        restyled = !(sameCells(nb, pb, rowStart, to)
+          && sameCells(nf, pf, rowStart, to) && sameCells(na, pa, rowStart, to));
+        if (!restyled && sameCells(nc, pc, rowStart, to)) {
+          y += BLOCK - 1;
+          continue;
+        }
+      }
       let x = 0;
       let rowDirty = false;
 
       while (x < w) {
         const i = rowStart + x;
         const dirty =
-          repaint || nc[i] !== pc[i] || nf[i] !== pf[i] || nb[i] !== pb[i] || na[i] !== pa[i];
+          repaint || nc[i] !== pc[i] || (restyled && (nf[i] !== pf[i] || nb[i] !== pb[i] || na[i] !== pa[i]));
         if (!dirty) {
           x++;
           continue;
@@ -246,12 +322,17 @@ export class Encoder {
         let end = start;
         let clean = 0;
         let probe = start;
+        if (repaint) {
+          end = w - 1;
+          probe = w;
+        }
         while (probe < w) {
           const j = rowStart + probe;
-          const d = repaint || nc[j] !== pc[j] || nf[j] !== pf[j] || nb[j] !== pb[j] || na[j] !== pa[j];
+          const d = repaint || nc[j] !== pc[j] || (restyled && (nf[j] !== pf[j] || nb[j] !== pb[j] || na[j] !== pa[j]));
           if (d) {
             end = probe;
             clean = 0;
+            if (!repaint && nc[j] !== CONTINUATION) changed++;
           } else {
             clean++;
             if (clean > GAP_MERGE) break;
@@ -260,16 +341,33 @@ export class Encoder {
         }
 
         this.moveCursor(start, y);
+        const state = this.state;
+        let length = 0;
         for (let cx = start; cx <= end; cx++) {
           const j = rowStart + cx;
           const value = nc[j];
           if (value === CONTINUATION) continue; // emitted with its lead cell
-          this.applyStyle(nf[j], nb[j], na[j]);
-          this.parts.push(value === 0 ? " " : cellText(value));
-          const cw = Math.max(1, cellWidth(value));
-          this.state.x += cw;
-          if (nc[j] !== pc[j] || nf[j] !== pf[j] || nb[j] !== pb[j] || na[j] !== pa[j]) changed++;
+          const fg = nf[j];
+          const bg = nb[j];
+          const attrs = na[j];
+          if (fg !== state.fg || bg !== state.bg || attrs !== state.attrs) {
+            if (length > 0) this.parts.push(this.take(length));
+            length = 0;
+            this.applyStyle(fg, bg, attrs);
+          }
+          if (value < 0x7f) {
+            run[length++] = value < 0x20 ? 32 : value;
+            state.x++;
+          } else {
+            if (length > 0) this.parts.push(this.take(length));
+            length = 0;
+            this.parts.push(cellText(value));
+            state.x += value < 0x300 ? 1 : Math.max(1, cellWidth(value));
+          }
+          // Outside a repaint the scan above already counted.
+          if (repaint && (nc[j] !== pc[j] || (nf[j] !== pf[j] || nb[j] !== pb[j] || na[j] !== pa[j]))) changed++;
         }
+        if (length > 0) this.parts.push(this.take(length));
         // Writing the final column may have triggered autowrap; stop trusting x.
         if (this.state.x >= w) this.state.known = false;
         rowDirty = true;
