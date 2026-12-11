@@ -269,7 +269,8 @@ test("with nothing read yet it says so, and invents nothing", () => {
 test("the conformance fixture is what the screen draws today", () => {
   const file = new URL("../../../ports/conformance/fixtures/demo-memory.json", import.meta.url);
   // Not assert.equal on the whole text: a failure would print megabytes.
-  const saved = readFileSync(file, "utf8").split("\n");
+  // Git may check it out with Windows line endings.
+  const saved = readFileSync(file, "utf8").split(/\r?\n/);
   const now = fixtureText(memoryFixture()).split("\n");
   const at = now.findIndex((line, i) => line !== saved[i]);
   assert.equal(saved.length, now.length);
