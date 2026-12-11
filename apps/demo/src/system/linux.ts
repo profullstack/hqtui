@@ -1,14 +1,13 @@
-import { readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import os from "node:os";
 import type { Collector, SystemSample } from "./types.ts";
 import { bitRate } from "../format.ts";
-import { groupApps } from "../memory.ts";
 import {
   baseSample, loadAverage, primaryInterface, bestName, processName, processNames, push, ratePerSecond, sh,
 } from "./common.ts";
 import type { Interface } from "./telemetry.ts";
 import * as telemetry from "./linux-telemetry.ts";
+import { linuxProcesses, takeReading } from "./apps.ts";
 import * as traffic from "./linux-traffic.ts";
 
 async function read(path: string): Promise<string> {
@@ -45,22 +44,6 @@ function parseMeminfo(text: string): Record<string, number> {
     if (match) out[match[1]] = Number(match[2]) * 1024;
   }
   return out;
-}
-
-/**
- * How much of a process's resident memory is file pages and shared memory,
- * which other processes may be holding too. Synchronous on purpose: procfs never
- * waits on a disk, and a thousand round trips through the thread pool cost far
- * more than a thousand reads.
- */
-function sharedMemory(pid: number): number {
-  try {
-    const status = readFileSync(`/proc/${pid}/status`, "utf8");
-    const field = (name: string) => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(status)?.[1] ?? 0);
-    return (field("RssFile") + field("RssShmem")) * 1024;
-  } catch {
-    return 0;
-  }
 }
 
 /** Reads everything from /proc and /sys — no external commands, no privileges. */
@@ -225,8 +208,9 @@ export class LinuxCollector implements Collector {
     push(t.retransHistory, t.net.rates.retrans);
     this.sample.system.contextSwitches = kernel.contextSwitches;
 
-    // Every other tick: one cheap command each.
+    // Every other tick: one cheap command each, and a file or two for every process.
     if (this.ticks % 2 === 1) {
+      this.sample.reading = takeReading(await linuxProcesses(), this.sample.memory) ?? this.sample.reading;
       const [sockets, states] = await Promise.all([telemetry.sockets(), telemetry.processStates()]);
       t.connections = sockets.connections;
       t.listeners = sockets.listeners;
@@ -329,20 +313,6 @@ export class LinuxCollector implements Collector {
     // `comm` in its own read, where its spaces cannot shift a column.
     const names = await processNames(["-eo", "pid,comm"]);
     const rows = text.trim().split("\n").slice(1);
-    // Grouped from every row: the table below keeps the busiest, and the app
-    // holding the most memory is often doing nothing at all.
-    this.sample.apps = groupApps(rows.map((line) => {
-      const parts = line.trim().split(/\s+/);
-      const command = parts.slice(7).join(" ");
-      const pid = Number(parts[0]);
-      const rss = (Number(parts[3]) || 0) * 1024;
-      return {
-        name: bestName(names.get(pid), processName(command)),
-        command,
-        rss,
-        shared: rss > 0 ? sharedMemory(pid) : 0,
-      };
-    }));
     this.sample.processes = rows.slice(0, 59).map((line) => {
       const parts = line.trim().split(/\s+/);
       const command = parts.slice(7).join(" ");

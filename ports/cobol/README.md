@@ -27,7 +27,8 @@ shows which app is eating the memory. Linux only.
 
 ```
 cobc -x -free examples/memory.cbl -o build/memory
-grep -hsE '^(Mem|Name|Rss)' /proc/meminfo /proc/[0-9]*/status |
+grep -hsE '^(Mem(Total|Available)|Name|Rss(Anon|File|Shmem)):' \
+  /proc/meminfo /proc/[0-9]*/status |
   ./build/memory | bun adapter/render.ts
 ```
 

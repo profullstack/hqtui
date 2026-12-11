@@ -1,396 +1,611 @@
-//! Which app is eating the memory, and which is growing right now. The model
-//! alone, ported from apps/demo/src/memory.ts: no drawing and no clock of its
-//! own, so a recorded trace renders the same frame in every port.
+//! What the memory screen knows, ported from apps/demo/src/memory/model.ts:
+//! readings go in, rows, sentences and log lines come out. There is no clock
+//! and no randomness in here, and every quantity is a whole number of KiB or
+//! milliseconds, so one recorded trace gives the same answers in every language.
 const std = @import("std");
-const m = @import("model.zig");
+const unicode = @import("hqtui").unicode;
 const Allocator = std.mem.Allocator;
 
-/// Every process of one app, added up.
+/// One app at one moment: every process of one program, added up.
+pub const AppReading = struct {
+    name: []const u8,
+    /// Memory it holds, with pages its processes share counted once where the
+    /// platform can tell.
+    kib: i64,
+    processes: i64,
+    /// What its processes report one by one, shared pages counted every time.
+    resident: i64,
+};
+
+/// The machine at one moment.
+pub const Reading = struct {
+    /// Milliseconds since the epoch.
+    at: i64,
+    /// Minutes east of UTC, for writing `at` as local time.
+    zone: i64,
+    total_kib: i64,
+    used_kib: i64,
+    apps: []const AppReading,
+};
+
+pub const Kind = enum { up, down, gone, tight, full, calm };
+
+pub const LogLine = struct { at: i64, zone: i64, kind: Kind, text: []const u8 };
+
+/// Which way something is going. Growing is up.
+pub const Heading = enum { down, steady, up };
+
+/// One app moving a lot in one direction, which is one line in the log however
+/// long it lasts.
+const Swing = struct {
+    growing: bool,
+    from: i64,
+    from_at: i64,
+    best: i64,
+    /// The size at which it last made real progress, and when.
+    mark: i64,
+    mark_at: i64,
+    /// Which line of the log it is, counted from the very first.
+    line: usize,
+
+    /// How far `kib` is past `base`, in the direction of the swing.
+    fn past(self: Swing, kib: i64, base: i64) i64 {
+        return if (self.growing) kib - base else base - kib;
+    }
+};
+
 pub const App = struct {
     name: []const u8,
-    bytes: f64,
-    processes: usize,
-    /// What its largest single process holds.
-    largest: f64,
-};
-pub const Snapshot = struct { total: f64, used: f64, apps: []const App };
-pub const Load = enum { nominal, high, crit };
-pub const Event = struct {
-    id: u64,
-    /// Tracker time, for the typing-in effect.
-    born: f64,
-    clock: [8]u8,
-    kind: enum { up, down, nominal, high, crit },
-    text: []const u8,
-};
-/// One line of the list, as it stood at some moment.
-pub const Row = struct {
-    name: []const u8,
-    bytes: f64,
-    processes: usize,
-    largest: f64,
-    /// Grown (or shrunk) over the last `trend_span` seconds.
-    delta: f64,
-    /// Order first seen in, so an app keeps its color when its rank changes.
-    color: usize,
-    /// "system": memory in use that no process accounts for.
-    group: bool,
-    fn less(_: void, left: Row, right: Row) bool {
-        if (left.group != right.group) return right.group;
-        return bigger(left, right);
+    kib: i64,
+    processes: i64 = 0,
+    resident: i64 = 0,
+    /// Recent sizes, oldest first. The last one belongs to the newest reading.
+    trail: std.ArrayList(i64) = .empty,
+    /// It was not there when watching began, so all of it is growth.
+    opened: bool,
+    /// The extremes since it last settled, which a swing is measured from.
+    low: i64,
+    low_at: i64,
+    high: i64,
+    high_at: i64,
+    /// The extremes since it was first seen.
+    most: i64,
+    least: i64,
+    /// Change over the last minute, or since it was first seen.
+    change: i64 = 0,
+    swing: ?Swing = null,
+
+    /// Small wobbles are not news.
+    pub fn heading(self: App) Heading {
+        const floor: i64 = @max(16_384, @min(131_072, @divTrunc(self.kib, 20)));
+        if (self.change >= floor) return .up;
+        return if (self.change <= -floor) .down else .steady;
+    }
+
+    fn settle(self: *App, from: i64, at: i64) void {
+        self.swing = null;
+        self.low = from;
+        self.high = from;
+        self.low_at = at;
+        self.high_at = at;
+    }
+
+    /// Biggest first; a tie goes by name, a code point at a time, which in
+    /// UTF-8 is the order of the bytes.
+    fn before(_: void, a: App, b: App) bool {
+        if (a.kib != b.kib) return a.kib > b.kib;
+        return std.mem.lessThan(u8, a.name, b.name);
     }
 };
 
-pub const gib: f64 = 1024 * 1024 * 1024;
-pub const high: f64 = 0.85;
-pub const crit: f64 = 0.95;
-/// Seconds the delta column and the sparklines look back.
-pub const trend_span: f64 = 4;
-/// Seconds the chart reaches back.
-pub const chart_span: f64 = 20;
-/// Growth over `trend_span` that counts as an event.
-pub const hot: f64 = 0.5 * gib;
-/// The screen is drawn this far behind the newest sample, so there is always a
-/// sample on both sides to interpolate between.
-pub const lag: f64 = 1;
-pub const system = "system";
-const keep: f64 = 30;
-const max_events = 100;
-
-pub fn loadOf(ratio: f64) Load {
-    return if (ratio >= crit) .crit else if (ratio >= high) .high else .nominal;
-}
-
-/// `x.toFixed(digits)`: rounds the exact double, where `{d:.1}` rounds its
-/// shortest decimal spelling and so disagrees near a tie.
-pub fn fixed(a: Allocator, value: f64, digits: usize) ![]const u8 {
-    var scale: u64 = 1;
-    for (0..digits) |_| scale *= 10;
-    const n: u64 = @intFromFloat(@as(f128, @abs(value)) * @as(f128, @floatFromInt(scale)) + 0.5);
-    const sign = if (value < 0) "-" else "";
-    if (digits == 0) return std.fmt.allocPrint(a, "{s}{d}", .{ sign, n });
-    return std.fmt.allocPrint(a, "{s}{d}.{d:0>[3]}", .{ sign, n / scale, n % scale, digits });
-}
-pub fn signedGib(a: Allocator, bytes: f64) ![]const u8 {
-    const amount = try fixed(a, @abs(bytes) / gib, 1);
-    defer a.free(amount);
-    return std.fmt.allocPrint(a, "{s}{s}", .{ if (bytes < 0) "-" else "+", amount });
-}
-
-/// The last path component of argv[0], which is what a process calls itself.
-pub fn processName(args: []const u8) []const u8 {
-    var parts = std.mem.tokenizeAny(u8, args, " \t\r\n");
-    const first = parts.next() orelse return "-";
-    if (first[0] == '[') return first;
-    const base = first[if (std.mem.lastIndexOfScalar(u8, first, '/')) |cut| cut + 1 else 0..];
-    return if (base.len > 0) base else first;
-}
-/// The accounting name, but only when it extends the name from argv[0]: one is
-/// truncated and the other splits at the first space.
-pub fn bestName(accounting: []const u8, from_args: []const u8) []const u8 {
-    if (m.eq(from_args, "-") or from_args.len == 0) return if (accounting.len > 0) accounting else from_args;
-    return if (accounting.len > from_args.len and std.mem.startsWith(u8, accounting, from_args)) accounting else from_args;
-}
-/// The outermost `.app` bundle the executable sits in. A bundle named in a
-/// later argument is a file being opened, not the app doing the opening.
-fn bundleName(command: []const u8) ?[]const u8 {
-    if (!std.mem.startsWith(u8, command, "/")) return null;
-    const end = std.mem.indexOf(u8, command, ".app/Contents/") orelse return null;
-    const start = std.mem.lastIndexOfScalar(u8, command[0..end], '/').? + 1;
-    const path = command[1..start];
-    if (start == end or std.mem.indexOf(u8, path, " -") != null or std.mem.indexOf(u8, path, " /") != null) return null;
-    return command[start..end];
-}
-/// The app a process belongs to.
-pub fn appName(name: []const u8, command: []const u8) []const u8 {
-    var app = bundleName(command) orelse name;
-    // Login shells ("-zsh"), titles ("nginx: worker"), and names the kernel cut
-    // short mid-title ("next-server (v1") or a runtime added to.
-    if (std.mem.startsWith(u8, app, "-")) app = app[1..];
-    if (std.mem.endsWith(u8, app, ":")) app = app[0 .. app.len - 1];
-    if (std.mem.indexOf(u8, app, " (")) |cut| app = app[0..cut];
-    if (std.mem.endsWith(u8, app, "-MainThread")) app = app[0 .. app.len - "-MainThread".len];
-    return if (app.len > 0) app else if (name.len > 0) name else "-";
-}
-
-/// One process, as a collector reads it.
-pub const Process = struct {
-    name: []const u8,
-    command: []const u8 = "",
-    /// Resident bytes.
-    rss: f64,
-    /// How much of `rss` it shares with other processes, where that is known.
-    shared: f64 = 0,
+/// One column of the history picture.
+pub const Stratum = struct {
+    used_kib: i64,
+    total_kib: i64,
+    /// The size of the app in each color slot, zero for an empty slot.
+    bands: [slot_count]i64,
+    /// Whose colors they were then. A color can pass to another app later.
+    owners: [slot_count][]const u8,
 };
-/// Processes grouped into apps. Kernel threads hold nothing and are left out.
-///
-/// What an app's processes share is counted once, not once each. Resident size
-/// alone has every postgres backend holding all of shared_buffers.
-pub fn groupApps(a: Allocator, processes: []const Process) ![]App {
-    const Group = struct { app: App, shared: f64 };
-    var groups: std.StringArrayHashMapUnmanaged(Group) = .empty;
-    defer groups.deinit(a);
-    for (processes) |process| {
-        if (!(process.rss > 0)) continue;
-        const name = appName(process.name, process.command);
-        const entry = try groups.getOrPutValue(a, name, .{ .app = .{ .name = name, .bytes = 0, .processes = 0, .largest = 0 }, .shared = 0 });
-        const group = entry.value_ptr;
-        group.app.bytes += @max(0, process.rss - process.shared);
-        group.app.processes += 1;
-        group.app.largest = @max(group.app.largest, process.rss);
-        group.shared = @max(group.shared, @min(process.shared, process.rss));
-    }
-    const apps = try a.alloc(App, groups.count());
-    for (apps, groups.values()) |*app, group| {
-        app.* = group.app;
-        app.bytes += group.shared;
-    }
-    std.mem.sort(App, apps, {}, bySize);
-    return apps;
-}
-fn bigger(left: anytype, right: @TypeOf(left)) bool {
-    if (left.bytes != right.bytes) return left.bytes > right.bytes;
-    return std.mem.order(u8, left.name, right.name) == .lt;
-}
-fn bySize(_: void, left: App, right: App) bool {
-    return bigger(left, right);
-}
 
-const Sample = struct { time: f64, used: f64, apps: std.StringArrayHashMapUnmanaged(App) };
-const Field = enum { used, bytes, largest };
-/// Everything here outlives a frame, so it is on `gpa` rather than the frame
-/// arena: samples are freed as they leave the window, event text as it scrolls
-/// off the log, and names (which rows and cursors point at) only by `deinit`.
-pub const Tracker = struct {
+/// How far back "growing" looks.
+const window_ms = 60_000;
+/// Filling up further off than this is not worth a worry yet.
+const soon_ms = 900_000;
+/// A swing is over once it has gone this long without getting anywhere.
+const quiet_ms = 20_000;
+/// Readings kept, which is also the widest the history picture gets.
+const kept = 240;
+const log_kept = 200;
+pub const slot_count = 6;
+/// An app keeps its color until it falls out of the biggest eight...
+const slot_keepers = 8;
+/// ...or one of the biggest five needs it.
+const slot_takers = 5;
+/// Per mille of the machine at which it fills up, gets tight, and is nearly full.
+pub const levels = [_]i64{ 700, 850, 940 };
+/// A level is only left this far below where it began, so it cannot flicker.
+const slack = 30;
+pub const level_words = [_][]const u8{ "roomy", "filling up", "tight", "nearly full" };
+
+pub const Headline = struct { text: []const u8, mood: Heading };
+
+pub const Memory = struct {
     gpa: Allocator,
-    total: f64 = 0,
-    events: std.ArrayList(Event) = .empty,
-    samples: std.ArrayList(Sample) = .empty,
-    names: std.StringArrayHashMapUnmanaged(void) = .empty,
-    /// An app's color is its position here.
-    colors: std.StringArrayHashMapUnmanaged(void) = .empty,
-    /// Apps in the middle of a move, with the largest amount seen so far.
-    moves: std.StringArrayHashMapUnmanaged(struct { event: u64, amount: f64 }) = .empty,
-    load: ?Load = null,
-    next_event: u64 = 0,
+    zone: i64 = 0,
+    total_kib: i64 = 0,
+    used_kib: i64 = 0,
+    /// When each recent reading was taken, oldest first.
+    times: std.ArrayList(i64) = .empty,
+    /// How many readings there have been in all.
+    count: usize = 0,
+    /// Biggest first.
+    apps: std.ArrayList(App) = .empty,
+    strata: std.ArrayList(Stratum) = .empty,
+    /// Which app owns each color, "" for none.
+    slots: [slot_count][]const u8 = @splat(""),
+    /// An index into `level_words`.
+    level: usize = 0,
+    log: std.ArrayList(LogLine) = .empty,
+    /// Lines the log has let go of, so a swing can still find its own.
+    log_dropped: usize = 0,
+    /// The app the user chose, by name, so it survives reordering.
+    picked: []const u8 = "",
+    /// The names on screen and the row that was lit, as of the last frame.
+    listed: std.ArrayList([]const u8) = .empty,
+    lit: usize = 0,
+    /// Every name seen. The history outlives the apps in it, and a machine
+    /// runs few different programs, so names are kept until the end.
+    names: std.StringHashMapUnmanaged(void) = .empty,
 
-    pub fn deinit(self: *Tracker) void {
-        self.reset();
-        for (self.names.keys()) |name| self.gpa.free(name);
-        self.names.deinit(self.gpa);
-        self.samples.deinit(self.gpa);
-        self.events.deinit(self.gpa);
-        self.colors.deinit(self.gpa);
-        self.moves.deinit(self.gpa);
+    pub fn init(gpa: Allocator) Memory {
+        return .{ .gpa = gpa };
     }
-    pub fn reset(self: *Tracker) void {
-        for (self.samples.items) |*sample| sample.apps.deinit(self.gpa);
-        self.samples.clearRetainingCapacity();
-        for (self.events.items) |event| self.gpa.free(event.text);
-        self.events.clearRetainingCapacity();
-        self.moves.clearRetainingCapacity();
-        self.colors.clearRetainingCapacity();
-        self.load = null;
+
+    pub fn deinit(self: *Memory) void {
+        const gpa = self.gpa;
+        for (self.apps.items) |*app| app.trail.deinit(gpa);
+        for (self.log.items) |line| gpa.free(line.text);
+        var names = self.names.keyIterator();
+        while (names.next()) |name| gpa.free(name.*);
+        self.names.deinit(gpa);
+        self.times.deinit(gpa);
+        self.apps.deinit(gpa);
+        self.strata.deinit(gpa);
+        self.log.deinit(gpa);
+        self.listed.deinit(gpa);
+        self.* = undefined;
     }
-    fn intern(self: *Tracker, name: []const u8) ![]const u8 {
-        if (self.names.getIndex(name)) |i| return self.names.keys()[i];
-        const owned = try self.gpa.dupe(u8, name);
-        errdefer self.gpa.free(owned);
-        try self.names.put(self.gpa, owned, {});
-        return owned;
+
+    /// Put one reading in. The same reading twice, or an empty one, changes
+    /// nothing. Nothing of the reading is held on to.
+    pub fn observe(self: *Memory, reading: Reading) !void {
+        if (reading.total_kib <= 0 or reading.apps.len == 0) return;
+        if (self.count > 0 and reading.at == self.newest()) return;
+        self.zone = reading.zone;
+        self.total_kib = reading.total_kib;
+        self.used_kib = reading.used_kib;
+        self.count += 1;
+        try keep(i64, self.gpa, &self.times, reading.at);
+        try self.observeApps(reading);
+        self.assignSlots();
+        try keep(Stratum, self.gpa, &self.strata, self.stratum());
+        try self.observeLevel();
     }
-    /// Take a reading at `time` seconds. `clock` is what the event log shows.
-    pub fn record(self: *Tracker, time: f64, snapshot: Snapshot, clock: [8]u8) !void {
-        self.total = snapshot.total;
-        const sorted = try self.gpa.dupe(App, snapshot.apps);
-        defer self.gpa.free(sorted);
-        std.mem.sort(App, sorted, {}, bySize);
-        var held: f64 = 0;
-        {
-            var apps: std.StringArrayHashMapUnmanaged(App) = .empty;
-            errdefer apps.deinit(self.gpa);
-            for (sorted) |*app| {
-                app.name = try self.intern(app.name);
-                try apps.put(self.gpa, app.name, app.*);
-                try self.colors.put(self.gpa, app.name, {});
-                held += app.bytes;
-            }
-            // Apps that share pages can add up to more than is in use; then
-            // nothing is left over for the system row.
-            try apps.put(self.gpa, system, .{ .name = system, .bytes = @max(0, snapshot.used - held), .processes = 0, .largest = 0 });
-            try self.samples.append(self.gpa, .{ .time = time, .used = snapshot.used, .apps = apps });
+
+    fn newest(self: Memory) i64 {
+        return self.times.getLast();
+    }
+
+    fn intern(self: *Memory, name: []const u8) ![]const u8 {
+        if (self.names.getKey(name)) |known| return known;
+        const copy = try self.gpa.dupe(u8, name);
+        errdefer self.gpa.free(copy);
+        try self.names.put(self.gpa, copy, {});
+        return copy;
+    }
+
+    /// How much change counts as "a lot" here: a fortieth of the machine,
+    /// within reason.
+    pub fn bigStep(self: Memory) i64 {
+        return @max(65_536, @min(1_048_576, @divTrunc(self.total_kib, 40)));
+    }
+
+    fn observeApps(self: *Memory, reading: Reading) !void {
+        var before = self.apps;
+        self.apps = .empty;
+        defer {
+            for (before.items) |*app| app.trail.deinit(self.gpa);
+            before.deinit(self.gpa);
         }
-        while (self.samples.items.len > 2 and self.samples.items[1].time < time - keep) {
-            var old = self.samples.orderedRemove(0);
-            old.apps.deinit(self.gpa);
+        try self.apps.ensureTotalCapacity(self.gpa, reading.apps.len);
+        for (reading.apps) |entry| {
+            const app = if (indexOf(before.items, entry.name)) |i|
+                before.orderedRemove(i)
+            else
+                try self.newApp(entry, reading.at);
+            self.apps.appendAssumeCapacity(app);
+            try self.updateApp(&self.apps.items[self.apps.items.len - 1], entry, reading.at);
         }
-        try self.watch(time, clock);
+        // Whatever is left was there last time and is not now.
+        for (before.items) |app| try self.farewell(app);
+        std.mem.sort(App, self.apps.items, {}, App.before);
     }
-    fn at(self: *const Tracker, time: f64, field: Field, name: []const u8) f64 {
-        const s = self.samples.items;
-        if (s.len == 0) return 0;
-        var i = s.len;
+
+    fn newApp(self: *Memory, entry: AppReading, at: i64) !App {
+        const opened = self.count > 1;
+        const start = if (opened) 0 else entry.kib;
+        return .{
+            .name = try self.intern(entry.name),
+            .kib = entry.kib,
+            .opened = opened,
+            .low = start,
+            .low_at = at,
+            .high = start,
+            .high_at = at,
+            .most = entry.kib,
+            .least = entry.kib,
+        };
+    }
+
+    fn updateApp(self: *Memory, app: *App, entry: AppReading, at: i64) !void {
+        app.kib = entry.kib;
+        app.processes = entry.processes;
+        app.resident = entry.resident;
+        app.most = @max(app.most, app.kib);
+        app.least = @min(app.least, app.kib);
+        try keep(i64, self.gpa, &app.trail, app.kib);
+        app.change = self.changeOf(app.*);
+        try self.followSwing(app, at);
+    }
+
+    /// Size now, less size a minute ago, or less the oldest size known.
+    fn changeOf(self: Memory, app: App) i64 {
+        const trail = app.trail.items;
+        if (self.minuteAgo(trail.len)) |base| return app.kib - trail[base];
+        return if (app.opened) app.kib else app.kib - trail[0];
+    }
+
+    /// In a list of `length` recent values, the index of the one a minute old.
+    fn minuteAgo(self: Memory, length: usize) ?usize {
+        const shift = self.times.items.len - length;
+        var i = length;
         while (i > 0) {
             i -= 1;
-            if (s[i].time > time) continue;
-            const from = read(&s[i], field, name);
-            if (i + 1 == s.len) return from;
-            const next = &s[i + 1];
-            return from + (read(next, field, name) - from) * ((time - s[i].time) / @max(0.001, next.time - s[i].time));
+            if (self.newest() - self.times.items[i + shift] >= window_ms) return i;
         }
-        return read(&s[0], field, name);
+        return null;
     }
-    fn read(sample: *const Sample, field: Field, name: []const u8) f64 {
-        if (field == .used) return sample.used;
-        const app = sample.apps.get(name) orelse return 0;
-        return if (field == .bytes) app.bytes else app.largest;
-    }
-    pub fn used(self: *const Tracker, time: f64) f64 {
-        return self.at(time, .used, "");
-    }
-    pub fn bytes(self: *const Tracker, name: []const u8, time: f64) f64 {
-        return self.at(time, .bytes, name);
-    }
-    pub fn delta(self: *const Tracker, name: []const u8, time: f64) f64 {
-        return self.bytes(name, time) - self.bytes(name, time - trend_span);
-    }
-    /// Every app, largest first, then "system".
-    pub fn rows(self: *const Tracker, a: Allocator, time: f64) ![]Row {
-        const s = self.samples.items;
-        if (s.len == 0) return &.{};
-        const apps = s[s.len - 1].apps.values();
-        const out = try a.alloc(Row, apps.len);
-        for (out, apps) |*row, app| row.* = .{
-            .name = app.name,
-            .bytes = self.bytes(app.name, time),
-            .processes = app.processes,
-            .largest = self.at(time, .largest, app.name),
-            .delta = self.delta(app.name, time),
-            .color = self.colors.getIndex(app.name) orelse 0,
-            .group = m.eq(app.name, system),
-        };
-        std.mem.sort(Row, out, {}, Row.less);
-        return out;
-    }
-    /// Log an app once per move past `hot`, and every change of load.
-    fn watch(self: *Tracker, time: f64, clock: [8]u8) !void {
-        // An app that has just quit is not in the newest sample, and quitting is
-        // the biggest drop there is, so the samples still in view count too.
-        var seen: std.StringArrayHashMapUnmanaged(void) = .empty;
-        defer seen.deinit(self.gpa);
-        const samples = self.samples.items;
-        for (samples, 0..) |*sample, i| {
-            if (i + 1 < samples.len and sample.time < time - trend_span) continue;
-            for (sample.apps.keys()) |name| {
-                if (!m.eq(name, system)) try seen.put(self.gpa, name, {});
-            }
-        }
-        const names = seen.keys();
-        std.mem.sort([]const u8, names, {}, struct {
-            fn less(_: void, left: []const u8, right: []const u8) bool {
-                return std.mem.order(u8, left, right) == .lt;
-            }
-        }.less);
-        for (names) |name| {
-            const change = self.delta(name, time);
-            const move = self.moves.getPtr(name) orelse {
-                if (@abs(change) <= hot) continue;
-                const id = try self.push(time, clock, if (change > 0) .up else .down, try self.moved(name, change));
-                try self.moves.put(self.gpa, name, .{ .event = id, .amount = change });
-                continue;
-            };
-            if ((change > 0) == (move.amount > 0) and @abs(change) > @abs(move.amount)) {
-                move.amount = change;
-                for (self.events.items) |*event| {
-                    if (event.id != move.event) continue;
-                    const text = try self.moved(name, change);
-                    self.gpa.free(event.text);
-                    event.text = text;
-                }
-            }
-        }
-        // Every move, not just the apps above: one that quit drops out of the
-        // samples in view and would otherwise stay "moving" forever.
-        var i = self.moves.count();
-        while (i > 0) {
-            i -= 1;
-            if (@abs(self.delta(self.moves.keys()[i], time)) < hot * 0.4) self.moves.swapRemoveAt(i);
-        }
-        const load = loadOf(samples[samples.len - 1].used / @max(1, self.total));
-        if (self.load) |previous| if (load != previous) {
-            const text = try std.fmt.allocPrint(self.gpa, "● load {s} → {s}", .{ @tagName(previous), @tagName(load) });
-            _ = try self.push(time, clock, switch (load) {
-                .nominal => .nominal,
-                .high => .high,
-                .crit => .crit,
-            }, text);
-        };
-        self.load = load;
-    }
-    /// Takes ownership of `text`.
-    fn push(self: *Tracker, time: f64, clock: [8]u8, kind: @FieldType(Event, "kind"), text: []const u8) !u64 {
+
+    // ------------------------------------------------------------ happenings
+
+    fn say(self: *Memory, kind: Kind, comptime pattern: []const u8, args: anytype) !void {
+        const text = try std.fmt.allocPrint(self.gpa, pattern, args);
         errdefer self.gpa.free(text);
-        const id = self.next_event;
-        self.next_event += 1;
-        try self.events.append(self.gpa, .{ .id = id, .born = time, .clock = clock, .kind = kind, .text = text });
-        if (self.events.items.len > max_events) self.gpa.free(self.events.orderedRemove(0).text);
-        return id;
+        try self.log.append(self.gpa, .{ .at = self.newest(), .zone = self.zone, .kind = kind, .text = text });
+        if (self.log.items.len <= log_kept) return;
+        self.gpa.free(self.log.orderedRemove(0).text);
+        self.log_dropped += 1;
     }
-    fn moved(self: *Tracker, name: []const u8, change: f64) ![]const u8 {
-        const amount = try signedGib(self.gpa, change);
-        defer self.gpa.free(amount);
-        return std.fmt.allocPrint(self.gpa, "{s} {s} {s} GiB", .{ if (change > 0) "▲" else "▼", name, amount });
+
+    fn farewell(self: *Memory, app: App) !void {
+        if (app.kib < self.bigStep()) return;
+        try self.say(.gone, "{s} quit holding {f}", .{ app.name, size(app.kib) });
+    }
+
+    fn followSwing(self: *Memory, app: *App, at: i64) !void {
+        if (app.swing != null) try self.continueSwing(app, at);
+        if (app.swing != null) return;
+        if (app.kib < app.low) {
+            app.low = app.kib;
+            app.low_at = at;
+        }
+        if (app.kib > app.high) {
+            app.high = app.kib;
+            app.high_at = at;
+        }
+        const step = self.bigStep();
+        if (app.kib - app.low >= step) {
+            try self.startSwing(app, true, app.low, app.low_at, at);
+        } else if (app.high - app.kib >= step) {
+            try self.startSwing(app, false, app.high, app.high_at, at);
+        }
+    }
+
+    fn startSwing(self: *Memory, app: *App, growing: bool, from: i64, from_at: i64, at: i64) !void {
+        app.swing = .{
+            .growing = growing,
+            .from = from,
+            .from_at = from_at,
+            .best = app.kib,
+            .mark = app.kib,
+            .mark_at = at,
+            .line = self.log_dropped + self.log.items.len,
+        };
+        try self.say(if (growing) .up else .down, "", .{});
+        try self.tellSwing(app.*, at);
+    }
+
+    fn continueSwing(self: *Memory, app: *App, at: i64) !void {
+        const swing = &app.swing.?;
+        const step = self.bigStep();
+        const ahead = swing.past(app.kib, swing.best);
+        if (ahead > 0) {
+            swing.best = app.kib;
+            try self.tellSwing(app.*, at);
+        }
+        if (swing.past(app.kib, swing.mark) >= @divTrunc(step, 8)) {
+            swing.mark = app.kib;
+            swing.mark_at = at;
+        }
+        // Turning round starts again from the far end; running out of steam,
+        // from here.
+        if (-ahead >= step) {
+            app.settle(swing.best, at);
+        } else if (at - swing.mark_at >= quiet_ms) {
+            app.settle(app.kib, at);
+        }
+    }
+
+    /// Bring a swing's line up to date, unless the log has let go of it.
+    fn tellSwing(self: *Memory, app: App, at: i64) !void {
+        const swing = app.swing.?;
+        if (swing.line < self.log_dropped) return;
+        const now = size(swing.best);
+        const verb = if (swing.growing) "grew" else "gave back";
+        const moved = size(magnitude(swing.best - swing.from));
+        const text = if (swing.from == 0)
+            try std.fmt.allocPrint(self.gpa, "{s} opened, now {f}", .{ app.name, now })
+        else
+            try std.fmt.allocPrint(self.gpa, "{s} {s} {f} in {f}, now {f}", .{ app.name, verb, moved, span(at - swing.from_at), now });
+        const line = &self.log.items[swing.line - self.log_dropped];
+        self.gpa.free(line.text);
+        line.text = text;
+    }
+
+    /// How many levels the machine is past, if each began `allowance` sooner.
+    fn reached(self: Memory, allowance: i64) usize {
+        const mille = @divTrunc(self.used_kib * 1000, self.total_kib);
+        var n: usize = 0;
+        for (levels) |start| {
+            if (mille >= start - allowance) n += 1;
+        }
+        return n;
+    }
+
+    fn observeLevel(self: *Memory) !void {
+        const was = self.level;
+        const now = @max(self.reached(0), @min(was, self.reached(slack)));
+        self.level = now;
+        const used = self.usedPercent();
+        if (now > was and now >= 2) {
+            try self.say(if (now == 3) .full else .tight, "Memory is {s}, {d}% used", .{ level_words[now], used });
+        } else if (now < was and now == 2) {
+            try self.say(.tight, "Memory is easing, {d}% used", .{used});
+        } else if (now < 2 and was >= 2) {
+            try self.say(.calm, "Memory has recovered, {d}% used", .{used});
+        }
+    }
+
+    // ---------------------------------------------------------------- colors
+
+    fn assignSlots(self: *Memory) void {
+        const keepers = self.apps.items[0..@min(slot_keepers, self.apps.items.len)];
+        for (&self.slots) |*name| {
+            if (indexOf(keepers, name.*) == null) name.* = "";
+        }
+        for (keepers[0..@min(slot_count, keepers.len)], 0..) |app, rank| {
+            if (self.slotOf(app.name) != null) continue;
+            if (self.slotOf("")) |free| {
+                self.slots[free] = app.name;
+            } else if (rank < slot_takers) {
+                self.slots[self.smallestOwner(keepers)] = app.name;
+            }
+        }
+    }
+
+    /// The slot an app owns.
+    pub fn slotOf(self: Memory, name: []const u8) ?usize {
+        for (self.slots, 0..) |owner, i| {
+            if (std.mem.eql(u8, owner, name)) return i;
+        }
+        return null;
+    }
+
+    /// The slot whose owner comes last in the list. Every slot is owned by then.
+    fn smallestOwner(self: Memory, ranked: []const App) usize {
+        var found: usize = 0;
+        for (self.slots, 0..) |name, i| {
+            if (indexOf(ranked, name).? > indexOf(ranked, self.slots[found]).?) found = i;
+        }
+        return found;
+    }
+
+    fn stratum(self: Memory) Stratum {
+        var bands: [slot_count]i64 = @splat(0);
+        for (&bands, self.slots) |*band, name| {
+            if (self.find(name)) |app| band.* = app.kib;
+        }
+        return .{ .used_kib = self.used_kib, .total_kib = self.total_kib, .bands = bands, .owners = self.slots };
+    }
+
+    // ---------------------------------------------------------- what to show
+
+    pub fn find(self: Memory, name: []const u8) ?*const App {
+        return if (indexOf(self.apps.items, name)) |i| &self.apps.items[i] else null;
+    }
+
+    /// The apps whose name contains the filter, biggest first. They point into
+    /// this memory, so they are good until the next reading.
+    pub fn matching(self: Memory, a: Allocator, filter: []const u8) ![]*const App {
+        const wanted = try unicode.lowerAlloc(a, filter);
+        defer a.free(wanted);
+        var out: std.ArrayList(*const App) = .empty;
+        errdefer out.deinit(a);
+        for (self.apps.items) |*app| {
+            const name = try unicode.lowerAlloc(a, app.name);
+            defer a.free(name);
+            if (std.mem.indexOf(u8, name, wanted) != null) try out.append(a, app);
+        }
+        return out.toOwnedSlice(a);
+    }
+
+    /// How long the change column covers: a minute, or less at the start.
+    pub fn watchedMs(self: Memory) i64 {
+        if (self.times.items.len == 0) return 0;
+        return @min(window_ms, @max(0, self.newest() - self.times.items[0]));
+    }
+
+    /// Work out which row is lit. If the arrows or a click moved the cursor
+    /// since the last frame, it moved over the list as it was then, so that is
+    /// the list that says which app was meant. Otherwise the cursor follows the
+    /// app.
+    pub fn followPick(self: *Memory, rows: []const *const App, cursor: usize) !usize {
+        if (cursor != self.lit and cursor < self.listed.items.len) self.picked = self.listed.items[cursor];
+        const row = for (rows, 0..) |app, i| {
+            if (std.mem.eql(u8, app.name, self.picked)) break i;
+        } else lost: {
+            const near = @min(self.lit, rows.len -| 1);
+            // Filtered out is not forgotten; only an app that has quit loses
+            // its place.
+            if (near < rows.len and self.find(self.picked) == null) self.picked = rows[near].name;
+            break :lost near;
+        };
+        self.listed.clearRetainingCapacity();
+        for (rows) |app| try self.listed.append(self.gpa, app.name);
+        self.lit = row;
+        return row;
+    }
+
+    /// The app moving the most in one direction, if any is.
+    fn mover(self: Memory, way: Heading) ?*const App {
+        var found: ?*const App = null;
+        for (self.apps.items) |*app| {
+            if (app.heading() != way) continue;
+            if (found == null or magnitude(app.change) > magnitude(found.?.change)) found = app;
+        }
+        return found;
+    }
+
+    /// The answer to "which app is using my memory, and is it growing?", in a
+    /// sentence.
+    pub fn headline(self: Memory, a: Allocator) !Headline {
+        if (self.apps.items.len == 0) return .{ .text = "Waiting for the first reading.", .mood = .steady };
+        const top = &self.apps.items[0];
+        const watched = self.watchedMs();
+        const when = if (watched >= window_ms) "the last minute" else try std.fmt.allocPrint(a, "the last {f}", .{span(watched)});
+        if (self.mover(.up)) |app| {
+            const lead = if (app == top) "is the biggest and still growing" else "is growing";
+            const text = try std.fmt.allocPrint(a, "{s} {s}: up {f} in {s}.", .{ app.name, lead, size(app.change), when });
+            return .{ .text = text, .mood = .up };
+        }
+        const biggest = try std.fmt.allocPrint(a, "{s} is the biggest at {f}.", .{ top.name, size(top.kib) });
+        if (self.mover(.down)) |app| {
+            const text = try std.fmt.allocPrint(a, "{s} {s} gave back {f} in {s}.", .{ biggest, app.name, size(-app.change), when });
+            return .{ .text = text, .mood = .down };
+        }
+        return .{ .text = try std.fmt.allocPrint(a, "{s} Nothing is growing.", .{biggest}), .mood = .steady };
+    }
+
+    /// How long until the machine would fill if it carried on like this, or
+    /// null if it would not soon.
+    pub fn outlook(self: Memory) ?Span {
+        const base = self.minuteAgo(self.strata.items.len) orelse return null;
+        const rise = self.used_kib - self.strata.items[base].used_kib;
+        if (rise < @max(1, @divTrunc(self.total_kib, 100))) return null;
+        const elapsed = self.newest() - self.times.items[base];
+        const left = @divFloor((self.total_kib - self.used_kib) * elapsed, rise);
+        if (left > soon_ms) return null;
+        // Nobody can say to the second, until it is seconds.
+        return span(if (left < 60_000) left else @divTrunc(left, 60_000) * 60_000);
+    }
+
+    pub fn usedPercent(self: Memory) i64 {
+        return percentOf(self.used_kib, self.total_kib);
+    }
+
+    pub fn freeKib(self: Memory) i64 {
+        return @max(0, self.total_kib - self.used_kib);
     }
 };
 
-/// The app the memory cursor is on, which outlives its row number. Names are
-/// the tracker's.
-pub const Cursor = struct { name: []const u8 = "", index: usize = 0, order: std.ArrayList([]const u8) = .empty };
+fn indexOf(apps: []const App, name: []const u8) ?usize {
+    for (apps, 0..) |app, i| {
+        if (std.mem.eql(u8, app.name, name)) return i;
+    }
+    return null;
+}
 
-const Spike = struct { at: f64, seconds: f64, amount: f64 };
-const Scripted = struct { name: []const u8, base: f64, largest: f64, processes: usize, spikes: []const Spike = &.{} };
-const script = [_]Scripted{
-    .{ .name = "chrome", .base = 3.4, .largest = 0.7, .processes = 24, .spikes = &.{ .{ .at = 5, .seconds = 1.4, .amount = 2.3 }, .{ .at = 26, .seconds = 1.1, .amount = -2.3 } } },
-    .{ .name = "docker", .base = 2.0, .largest = 1.4, .processes = 9 },
-    .{ .name = "code", .base = 1.9, .largest = 0.7, .processes = 17 },
-    .{ .name = "postgres", .base = 1.4, .largest = 0.5, .processes = 12 },
-    .{ .name = "rust-analyzer", .base = 0.9, .largest = 0.9, .processes = 1 },
-    .{ .name = "slack", .base = 0.7, .largest = 0.3, .processes = 6 },
-    .{ .name = "figma", .base = 0.6, .largest = 0.4, .processes = 5 },
-    .{ .name = "claude", .base = 0.6, .largest = 0.3, .processes = 7 },
-    .{ .name = "node", .base = 0.5, .largest = 0.2, .processes = 4, .spikes = &.{ .{ .at = 16, .seconds = 2.2, .amount = 0.9 }, .{ .at = 34, .seconds = 1.6, .amount = -0.9 } } },
-    .{ .name = "redis-server", .base = 0.4, .largest = 0.4, .processes = 1 },
-    .{ .name = "spotify", .base = 0.3, .largest = 0.2, .processes = 4 },
+/// Append, letting go of the oldest once there are as many as are kept.
+fn keep(comptime T: type, gpa: Allocator, list: *std.ArrayList(T), item: T) !void {
+    try list.append(gpa, item);
+    if (list.items.len > kept) _ = list.orderedRemove(0);
+}
+
+pub fn magnitude(v: i64) i64 {
+    return if (v < 0) -v else v;
+}
+
+/// A whole percentage, rounded half up.
+pub fn percentOf(part: i64, whole: i64) i64 {
+    return if (whole > 0) @divFloor(part * 200 + whole, whole * 2) else 0;
+}
+
+// ---------------------------------------------------------------------- words
+
+/// KiB as people say it: "512 KiB", "312 MiB", "2.1 GiB". Print it with `{f}`.
+pub fn size(kib: i64) Amount {
+    return .{ .kib = kib };
+}
+
+pub const Amount = struct {
+    kib: i64,
+
+    pub fn format(self: Amount, out: *std.Io.Writer) std.Io.Writer.Error!void {
+        const gib = 1_048_576;
+        if (self.kib < 1024) return out.print("{d} KiB", .{self.kib});
+        const mib = @divTrunc(self.kib + 512, 1024);
+        if (mib < 1024) return out.print("{d} MiB", .{mib});
+        const small = self.tenths(gib);
+        if (small < 10_240) return out.print("{d}.{d} GiB", .{ small / 10, small % 10 });
+        const large = self.tenths(gib * 1024);
+        return out.print("{d}.{d} TiB", .{ large / 10, large % 10 });
+    }
+
+    /// In tenths of a unit, rounded half up.
+    fn tenths(self: Amount, unit: i64) u64 {
+        return @intCast(@divTrunc(self.kib * 10 + @divTrunc(unit, 2), unit));
+    }
 };
-/// Every spike has been undone by now, so the script can start over unseen.
-pub const scenario_seconds: f64 = 45;
-pub const ScenarioApps = [script.len]App;
-fn ease(p: f64) f64 {
-    const rest = 2 - 2 * p;
-    return if (p < 0.5) 4 * p * p * p else 1 - rest * rest * rest / 2;
+
+/// Milliseconds as "40s", "4m", "4m 5s" or "2h 3m". Print it with `{f}`.
+pub fn span(ms: i64) Span {
+    return .{ .ms = ms };
 }
-/// A scripted 18 GiB machine: chrome balloons at 5 s and the load goes high,
-/// node follows at 16 s and it goes crit, then both give it back.
-pub fn scenario(seconds: f64, apps: *ScenarioApps) Snapshot {
-    const t = @mod(seconds, scenario_seconds);
-    var held: f64 = 0;
-    for (apps, script, 0..) |*app, entry, i| {
-        var grown: f64 = 0;
-        for (entry.spikes) |spike| grown += spike.amount * ease(std.math.clamp((t - spike.at) / spike.seconds, 0, 1));
-        const wobble = entry.base * 0.008 * @sin(seconds * 1.3 + @as(f64, @floatFromInt(i)) * 1.37);
-        app.* = .{ .name = entry.name, .bytes = @floor((entry.base + grown + wobble) * gib + 0.5), .processes = entry.processes, .largest = @floor((entry.largest + grown) * gib + 0.5) };
-        held += app.bytes;
+
+pub const Span = struct {
+    ms: i64,
+
+    pub fn format(self: Span, out: *std.Io.Writer) std.Io.Writer.Error!void {
+        const seconds: u64 = @intCast(@max(0, @divFloor(self.ms, 1000)));
+        const minutes = seconds / 60;
+        if (seconds < 60) return out.print("{d}s", .{seconds});
+        if (minutes >= 60) return out.print("{d}h {d}m", .{ minutes / 60, minutes % 60 });
+        if (seconds % 60 == 0) return out.print("{d}m", .{minutes});
+        return out.print("{d}m {d}s", .{ minutes, seconds % 60 });
     }
-    return .{ .total = 18 * gib, .used = held + 1.5 * gib, .apps = apps };
+};
+
+/// A moment as local "hh:mm:ss". Print it with `{f}`.
+pub fn timeOfDay(at: i64, zone: i64) Clock {
+    return .{ .seconds = @intCast(@mod(@divFloor(at + zone * 60_000, 1000), 86_400)) };
 }
-/// Feed a tracker the scenario from the top up to `seconds`, for stills.
-pub fn play(tracker: *Tracker, seconds: f64, step: f64) !void {
-    var apps: ScenarioApps = undefined;
-    var i: f64 = 0;
-    while (i * step <= seconds) : (i += 1) {
-        const t = i * step;
-        var clock: [8]u8 = undefined;
-        _ = try std.fmt.bufPrint(&clock, "12:00:{d:0>2}", .{@as(u64, @intFromFloat(t)) % 60});
-        try tracker.record(t, scenario(t, &apps), clock);
+
+pub const Clock = struct {
+    seconds: u64,
+
+    pub fn format(self: Clock, out: *std.Io.Writer) std.Io.Writer.Error!void {
+        const s = self.seconds;
+        return out.print("{d:0>2}:{d:0>2}:{d:0>2}", .{ s / 3600, s / 60 % 60, s % 60 });
     }
-}
+};

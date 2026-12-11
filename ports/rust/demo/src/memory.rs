@@ -1,605 +1,579 @@
-//! Which app is eating the memory, and which is growing right now.
-//! Direct native port of apps/demo/src/memory.ts.
-//!
-//! The features come from `ram` by Cesar Ferreira (MIT),
-//! https://github.com/cesarferreira/ram. This file is the model alone, with no
-//! drawing and no clock of its own: every time is passed in, so a recorded
-//! trace renders the same frame in every language the demo is ported to.
-use crate::dashboard::fixed;
-use std::collections::{BTreeMap, BTreeSet};
+//! What the memory screen knows, ported from apps/demo/src/memory/model.ts:
+//! readings go in, rows, sentences and log lines come out. There is no clock
+//! and no randomness in here, and every quantity is a whole number of KiB or
+//! milliseconds, so one recorded trace gives the same answers in every port.
+use std::collections::HashMap;
 
-/// Every process of one app, added up.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct AppMemory {
+/// One app at one moment: every process of one program, added up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppReading {
     pub name: String,
-    pub bytes: f64,
-    pub processes: usize,
-    /// What its largest single process holds.
-    pub largest: f64,
+    /// Memory it holds, with pages its processes share counted once where the
+    /// platform can tell.
+    pub kib: i64,
+    pub processes: i64,
+    /// What its processes report one by one, shared pages counted every time.
+    pub resident: i64,
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct MemorySnapshot {
-    pub total: f64,
-    pub used: f64,
-    pub apps: Vec<AppMemory>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Load {
-    Nominal,
-    High,
-    Crit,
-}
-impl Load {
-    pub fn name(self) -> &'static str {
-        match self {
-            Load::Nominal => "nominal",
-            Load::High => "high",
-            Load::Crit => "crit",
-        }
-    }
+/// The machine at one moment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    /// Milliseconds since the epoch.
+    pub at: i64,
+    /// Minutes east of UTC, for writing `at` as local time.
+    pub zone: i64,
+    pub total_kib: i64,
+    pub used_kib: i64,
+    pub apps: Vec<AppReading>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EventKind {
+pub enum Kind {
     Up,
     Down,
-    Load(Load),
+    Gone,
+    Tight,
+    Full,
+    Calm,
 }
 
-#[derive(Clone, Debug)]
-pub struct MemoryEvent {
-    /// Tracker time, for the typing-in effect.
-    pub born: f64,
-    pub clock: String,
-    pub kind: EventKind,
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogLine {
+    pub at: i64,
+    pub zone: i64,
+    pub kind: Kind,
     pub text: String,
 }
 
-pub const GIB: f64 = 1073741824.;
-pub const HIGH: f64 = 0.85;
-pub const CRIT: f64 = 0.95;
-/// Seconds the delta column and the sparklines look back.
-pub const TREND_SPAN: f64 = 4.;
-/// Seconds the chart reaches back.
-pub const CHART_SPAN: f64 = 20.;
-/// Growth over `TREND_SPAN` that counts as an event.
-pub const HOT: f64 = 0.5 * GIB;
-/// The screen is drawn this far behind the newest sample, so there is always a
-/// sample on both sides to interpolate between: the bars glide instead of
-/// stepping once a second, with no animation state to keep.
-pub const LAG: f64 = 1.;
-const KEEP: f64 = 30.;
-const MAX_EVENTS: usize = 100;
-pub const SYSTEM: &str = "system";
-
-pub fn load_of(ratio: f64) -> Load {
-    if ratio >= CRIT {
-        Load::Crit
-    } else if ratio >= HIGH {
-        Load::High
-    } else {
-        Load::Nominal
-    }
+/// One app moving a lot in one direction, which is one line in the log however
+/// long it lasts.
+#[derive(Clone, Debug, PartialEq)]
+struct Swing {
+    direction: i64,
+    from: i64,
+    from_at: i64,
+    best: i64,
+    /// The size at which it last made real progress, and when.
+    mark: i64,
+    mark_at: i64,
+    /// Which line of everything ever logged is about this. The log forgets its
+    /// oldest lines, so a plain index would drift.
+    line: usize,
 }
 
-/// The outermost `.app` bundle an executable sits in. Only the executable
-/// counts: a bundle named in a later argument is a file being opened, not the
-/// app doing the opening.
-fn bundle(command: &str) -> Option<&str> {
-    if !command.starts_with('/') {
-        return None;
-    }
-    command.match_indices(".app/Contents/").find_map(|(end, _)| {
-        let start = command[..end].rfind('/')? + 1;
-        // Beyond " -" or " /" the command line is arguments.
-        let path = &command[1..start];
-        let argument = path.contains(" -") || path.contains(" /") || path.contains('\n');
-        (start < end && !argument).then(|| &command[start..end])
-    })
-}
-
-/// The app a process belongs to. On macOS that is the outermost `.app` bundle
-/// its executable sits in, so Chrome's helpers count as Chrome; elsewhere it is
-/// the name the process table already shows.
-pub fn app_name(name: &str, command: &str) -> String {
-    let app = bundle(command).unwrap_or(name);
-    // Login shells ("-zsh"), titles ("nginx: worker"), and names the kernel cut
-    // short mid-title ("next-server (v1") or a runtime added to ("node-MainThread").
-    let app = app.strip_prefix('-').unwrap_or(app);
-    let app = app.strip_suffix(':').unwrap_or(app);
-    let app = app.split(" (").next().unwrap_or(app);
-    let app = app.strip_suffix("-MainThread").unwrap_or(app);
-    [app, name, "-"]
-        .into_iter()
-        .find(|v| !v.is_empty())
-        .unwrap_or("-")
-        .into()
-}
-
-/// One process, as a collector reads it.
-#[derive(Clone, Debug, Default)]
-pub struct ProcessMemory {
+#[derive(Clone, Debug, PartialEq)]
+pub struct App {
     pub name: String,
-    pub command: String,
-    /// Resident bytes.
-    pub rss: f64,
-    /// How much of `rss` it shares with other processes, zero if unknown.
-    pub shared: f64,
+    pub kib: i64,
+    pub processes: i64,
+    pub resident: i64,
+    /// Recent sizes, oldest first. The last one belongs to the newest reading.
+    pub trail: Vec<i64>,
+    /// It was not there when watching began, so all of it is growth.
+    opened: bool,
+    /// The extremes since it last settled, which a swing is measured from.
+    low: i64,
+    low_at: i64,
+    high: i64,
+    high_at: i64,
+    /// The extremes since it was first seen.
+    pub most: i64,
+    pub least: i64,
+    /// Change over the last minute, or since it was first seen.
+    pub change: i64,
+    swing: Option<Swing>,
 }
 
-/// Processes grouped into apps. Kernel threads hold nothing and are left out.
-///
-/// What an app's processes share is counted once, not once each. Resident size
-/// alone has every postgres backend holding all of shared_buffers, and 500 of
-/// them holding several times the memory in the machine.
-pub fn group_apps(processes: &[ProcessMemory]) -> Vec<AppMemory> {
-    let mut apps: BTreeMap<String, (AppMemory, f64)> = BTreeMap::new();
-    for p in processes.iter().filter(|p| p.rss > 0.) {
-        let key = app_name(&p.name, &p.command);
-        let (app, shared) = apps.entry(key.clone()).or_default();
-        app.name = key;
-        app.bytes += (p.rss - p.shared).max(0.);
-        app.processes += 1;
-        app.largest = app.largest.max(p.rss);
-        *shared = shared.max(p.shared.min(p.rss));
+/// One column of the history picture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stratum {
+    pub used_kib: i64,
+    pub total_kib: i64,
+    /// The size of the app in each color slot, zero for an empty slot.
+    pub bands: [i64; SLOTS],
+    /// Whose colors they were then. A color can pass to another app later.
+    pub owners: [String; SLOTS],
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Memory {
+    pub zone: i64,
+    pub total_kib: i64,
+    pub used_kib: i64,
+    /// When each recent reading was taken, oldest first.
+    pub times: Vec<i64>,
+    /// How many readings there have been in all.
+    pub count: usize,
+    /// Biggest first.
+    pub apps: Vec<App>,
+    pub strata: Vec<Stratum>,
+    /// Which app owns each color, "" for none.
+    pub slots: [String; SLOTS],
+    /// 0 roomy, 1 filling up, 2 tight, 3 nearly full.
+    pub level: usize,
+    pub log: Vec<LogLine>,
+    /// Lines ever logged, including those since dropped.
+    logged: usize,
+    /// The app the user chose, by name, so it survives reordering.
+    pub picked: String,
+    /// The names on screen and the row that was lit, as of the last frame.
+    listed: Vec<String>,
+    lit: usize,
+}
+
+/// How far back "growing" looks.
+const WINDOW_MS: i64 = 60_000;
+/// Filling up further off than this is not worth a worry yet.
+const SOON_MS: i64 = 900_000;
+/// A swing is over once it has gone this long without getting anywhere.
+const QUIET_MS: i64 = 20_000;
+/// Readings kept, which is also the widest the history picture gets.
+const KEPT: usize = 240;
+const LOG_KEPT: usize = 200;
+pub const SLOTS: usize = 6;
+/// An app keeps its color until it falls out of the biggest eight...
+const SLOT_KEEPERS: usize = 8;
+/// ...or one of the biggest five needs it.
+const SLOT_TAKERS: usize = 5;
+/// Per mille of the machine at which it fills up, gets tight, and is nearly full.
+pub const LEVELS: [i64; 3] = [700, 850, 940];
+/// A level is only left this far below where it began, so it cannot flicker.
+const SLACK: i64 = 30;
+pub const LEVEL_WORDS: [&str; 4] = ["roomy", "filling up", "tight", "nearly full"];
+
+fn keep<T>(list: &mut Vec<T>, item: T, limit: usize) {
+    list.push(item);
+    if list.len() > limit {
+        list.remove(0);
     }
-    let mut out: Vec<_> = apps
-        .into_values()
-        .map(|(mut app, shared)| {
-            app.bytes += shared;
-            app
-        })
-        .collect();
-    out.sort_by(|a, b| by_size((a.bytes, &a.name), (b.bytes, &b.name)));
-    out
 }
 
-fn by_size(a: (f64, &str), b: (f64, &str)) -> std::cmp::Ordering {
-    b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1))
-}
-
-struct Sample {
-    time: f64,
-    used: f64,
-    apps: BTreeMap<String, AppMemory>,
-}
-
-/// One line of the list, as it stood at some moment.
-#[derive(Clone, Debug)]
-pub struct AppRow {
-    pub name: String,
-    pub bytes: f64,
-    pub processes: usize,
-    pub largest: f64,
-    /// Grown (or shrunk) over the last `TREND_SPAN` seconds.
-    pub delta: f64,
-    /// Order first seen in, so an app keeps its color when its rank changes.
-    pub color: usize,
-    /// "system": memory in use that no process accounts for.
-    pub group: bool,
-}
-
-struct Move {
-    /// Which event it raised, counted over every event ever logged.
-    event: usize,
-    /// The largest amount seen so far.
-    amount: f64,
-}
-
-#[derive(Default)]
-pub struct MemoryTracker {
-    pub total: f64,
-    pub events: Vec<MemoryEvent>,
-    /// Events already pushed out of the log, so a move can still find its own.
-    dropped: usize,
-    samples: Vec<Sample>,
-    colors: BTreeMap<String, usize>,
-    /// Apps in the middle of a move.
-    moves: BTreeMap<String, Move>,
-    load: Option<Load>,
-}
-impl MemoryTracker {
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub fn reset(&mut self) {
-        *self = Self {
-            total: self.total,
-            ..Default::default()
-        };
-    }
-    /// Take a reading at `time` seconds. `clock` is what the event log shows.
-    pub fn record(&mut self, time: f64, snapshot: &MemorySnapshot, clock: &str) {
-        self.total = snapshot.total;
-        let mut sorted: Vec<_> = snapshot.apps.iter().collect();
-        sorted.sort_by(|a, b| by_size((a.bytes, &a.name), (b.bytes, &b.name)));
-        let mut apps = BTreeMap::new();
-        let mut held = 0.;
-        for app in sorted {
-            apps.insert(app.name.clone(), app.clone());
-            held += app.bytes;
-            let next = self.colors.len();
-            self.colors.entry(app.name.clone()).or_insert(next);
-        }
-        // Shared pages count once per process in RSS, so apps can add up to
-        // more than is in use; then nothing is left over for the system row.
-        apps.insert(
-            SYSTEM.into(),
-            AppMemory {
-                name: SYSTEM.into(),
-                bytes: (snapshot.used - held).max(0.),
-                ..Default::default()
-            },
-        );
-        self.samples.push(Sample {
-            time,
-            used: snapshot.used,
-            apps,
-        });
-        while self.samples.len() > 2 && self.samples[1].time < time - KEEP {
-            self.samples.remove(0);
-        }
-        self.watch(time, clock);
-    }
-    fn at(&self, time: f64, read: impl Fn(&Sample) -> f64) -> f64 {
-        let s = &self.samples;
-        let Some(first) = s.first() else { return 0. };
-        let Some(i) = s.iter().rposition(|sample| sample.time <= time) else {
-            return read(first);
-        };
-        let from = read(&s[i]);
-        match s.get(i + 1) {
-            Some(next) => {
-                from + (read(next) - from)
-                    * ((time - s[i].time) / (next.time - s[i].time).max(0.001))
-            }
-            None => from,
+impl App {
+    fn new(entry: &AppReading, at: i64, opened: bool) -> App {
+        let start = if opened { 0 } else { entry.kib };
+        App {
+            name: entry.name.clone(),
+            kib: entry.kib,
+            processes: 0,
+            resident: 0,
+            trail: vec![],
+            opened,
+            low: start,
+            low_at: at,
+            high: start,
+            high_at: at,
+            most: entry.kib,
+            least: entry.kib,
+            change: 0,
+            swing: None,
         }
     }
-    pub fn used(&self, time: f64) -> f64 {
-        self.at(time, |s| s.used)
+
+    /// 1 growing, -1 shrinking, 0 steady: small wobbles are not news.
+    pub fn heading(&self) -> i64 {
+        let floor = (self.kib / 20).clamp(16_384, 131_072);
+        if self.change >= floor {
+            1
+        } else if self.change <= -floor {
+            -1
+        } else {
+            0
+        }
     }
-    pub fn bytes(&self, name: &str, time: f64) -> f64 {
-        self.at(time, |s| s.apps.get(name).map_or(0., |a| a.bytes))
+
+    fn settle(&mut self, from: i64, at: i64) {
+        self.swing = None;
+        (self.low, self.high) = (from, from);
+        (self.low_at, self.high_at) = (at, at);
     }
-    pub fn delta(&self, name: &str, time: f64) -> f64 {
-        self.bytes(name, time) - self.bytes(name, time - TREND_SPAN)
-    }
-    /// Every app, largest first, then "system".
-    pub fn rows(&self, time: f64) -> Vec<AppRow> {
-        let Some(last) = self.samples.last() else {
-            return vec![];
-        };
-        let mut rows: Vec<_> = last
-            .apps
-            .values()
-            .map(|app| AppRow {
-                name: app.name.clone(),
-                bytes: self.bytes(&app.name, time),
-                processes: app.processes,
-                largest: self.at(time, |s| s.apps.get(&app.name).map_or(0., |a| a.largest)),
-                delta: self.delta(&app.name, time),
-                color: self.colors.get(&app.name).copied().unwrap_or(0),
-                group: app.name == SYSTEM,
-            })
-            .collect();
-        rows.sort_by(|a, b| {
-            a.group
-                .cmp(&b.group)
-                .then_with(|| by_size((a.bytes, &a.name), (b.bytes, &b.name)))
-        });
-        rows
-    }
-    /// Log an app once per move past `HOT`, and every change of load.
-    fn watch(&mut self, time: f64, clock: &str) {
-        let Some(last) = self.samples.last() else {
+}
+
+impl Memory {
+    /// Put one reading in. The same reading twice, or an empty one, changes
+    /// nothing.
+    pub fn observe(&mut self, reading: &Reading) {
+        if reading.total_kib <= 0 || reading.apps.is_empty() {
             return;
-        };
-        let load = load_of(last.used / self.total.max(1.));
-        // An app that has just quit is not in the newest sample, and quitting
-        // is the biggest drop there is, so the samples still in view count too.
-        let mut names: BTreeSet<String> = last.apps.keys().cloned().collect();
-        for s in self.samples.iter().filter(|s| s.time >= time - TREND_SPAN) {
-            for name in s.apps.keys() {
-                if !names.contains(name) {
-                    names.insert(name.clone());
-                }
+        }
+        if self.count > 0 && reading.at == self.newest() {
+            return;
+        }
+        self.zone = reading.zone;
+        self.total_kib = reading.total_kib;
+        self.used_kib = reading.used_kib;
+        self.count += 1;
+        keep(&mut self.times, reading.at, KEPT);
+        self.observe_apps(reading);
+        self.assign_slots();
+        let stratum = self.stratum();
+        keep(&mut self.strata, stratum, KEPT);
+        self.observe_level();
+    }
+
+    fn newest(&self) -> i64 {
+        self.times.last().copied().unwrap_or(0)
+    }
+
+    /// How much change counts as "a lot" here: a fortieth of the machine,
+    /// within reason.
+    pub fn big_step(&self) -> i64 {
+        (self.total_kib / 40).clamp(65_536, 1_048_576)
+    }
+
+    fn observe_apps(&mut self, reading: &Reading) {
+        let old = std::mem::take(&mut self.apps);
+        let places: HashMap<String, usize> =
+            old.iter().enumerate().map(|(i, app)| (app.name.clone(), i)).collect();
+        let mut before: Vec<Option<App>> = old.into_iter().map(Some).collect();
+        let mut now = vec![];
+        for entry in &reading.apps {
+            let known = places.get(&entry.name).and_then(|&i| before[i].take());
+            let mut app = known.unwrap_or_else(|| App::new(entry, reading.at, self.count > 1));
+            self.update_app(&mut app, entry, reading.at);
+            now.push(app);
+        }
+        // Whatever is left was there last time and is not now.
+        for app in before.into_iter().flatten() {
+            if app.kib >= self.big_step() {
+                self.say(Kind::Gone, format!("{} quit holding {}", app.name, size(app.kib)));
             }
         }
-        names.remove(SYSTEM);
-        for name in names {
-            let delta = self.delta(&name, time);
-            let Some(previous) = self.moves.get_mut(&name) else {
-                if delta.abs() <= HOT {
-                    continue;
-                }
-                let event = self.dropped + self.events.len();
-                self.push(MemoryEvent {
-                    born: time,
-                    clock: clock.into(),
-                    kind: if delta > 0. {
-                        EventKind::Up
-                    } else {
-                        EventKind::Down
-                    },
-                    text: moved(&name, delta),
-                });
-                let amount = delta;
-                self.moves.insert(name, Move { event, amount });
+        // UTF-8 sorts by code point, the one order every language agrees on.
+        now.sort_by(|a, b| b.kib.cmp(&a.kib).then_with(|| a.name.cmp(&b.name)));
+        self.apps = now;
+    }
+
+    fn update_app(&mut self, app: &mut App, entry: &AppReading, at: i64) {
+        app.kib = entry.kib;
+        app.processes = entry.processes;
+        app.resident = entry.resident;
+        app.most = app.most.max(app.kib);
+        app.least = app.least.min(app.kib);
+        keep(&mut app.trail, app.kib, KEPT);
+        app.change = self.change_of(app);
+        self.follow_swing(app, at);
+    }
+
+    /// Size now, less size a minute ago, or less the oldest size known.
+    fn change_of(&self, app: &App) -> i64 {
+        match self.minute_ago(app.trail.len()) {
+            Some(base) => app.kib - app.trail[base],
+            None if app.opened => app.kib,
+            None => app.kib - app.trail[0],
+        }
+    }
+
+    /// In a list of `length` recent values, the index of the one a minute old.
+    fn minute_ago(&self, length: usize) -> Option<usize> {
+        let shift = self.times.len() - length;
+        (0..length).rev().find(|i| self.newest() - self.times[i + shift] >= WINDOW_MS)
+    }
+
+    /// "the last minute", or however much of one there has been.
+    fn lately(&self) -> String {
+        let watched = self.watched_ms();
+        if watched >= WINDOW_MS {
+            "the last minute".into()
+        } else {
+            format!("the last {}", span(watched))
+        }
+    }
+
+    /// How long the change column covers: a minute, or less at the start.
+    pub fn watched_ms(&self) -> i64 {
+        let first = self.times.first().copied().unwrap_or(0);
+        (self.newest() - first).clamp(0, WINDOW_MS)
+    }
+
+    // ------------------------------------------------------------ happenings
+
+    /// Log a line, and say which of all the lines ever logged it was.
+    fn say(&mut self, kind: Kind, text: String) -> usize {
+        let line = LogLine { at: self.newest(), zone: self.zone, kind, text };
+        keep(&mut self.log, line, LOG_KEPT);
+        self.logged += 1;
+        self.logged - 1
+    }
+
+    fn follow_swing(&mut self, app: &mut App, at: i64) {
+        if app.swing.is_some() {
+            self.continue_swing(app, at);
+        }
+        if app.swing.is_some() {
+            return;
+        }
+        if app.kib < app.low {
+            (app.low, app.low_at) = (app.kib, at);
+        }
+        if app.kib > app.high {
+            (app.high, app.high_at) = (app.kib, at);
+        }
+        let step = self.big_step();
+        if app.kib - app.low >= step {
+            self.start_swing(app, 1, app.low, app.low_at, at);
+        } else if app.high - app.kib >= step {
+            self.start_swing(app, -1, app.high, app.high_at, at);
+        }
+    }
+
+    fn start_swing(&mut self, app: &mut App, direction: i64, from: i64, from_at: i64, at: i64) {
+        let kind = if direction > 0 { Kind::Up } else { Kind::Down };
+        let mut swing =
+            Swing { direction, from, from_at, best: app.kib, mark: app.kib, mark_at: at, line: 0 };
+        swing.line = self.say(kind, swing_text(&app.name, &swing, at));
+        app.swing = Some(swing);
+    }
+
+    fn continue_swing(&mut self, app: &mut App, at: i64) {
+        let step = self.big_step();
+        let Some(swing) = &mut app.swing else { return };
+        let ahead = (app.kib - swing.best) * swing.direction;
+        if ahead > 0 {
+            swing.best = app.kib;
+            let dropped = self.logged - self.log.len();
+            if let Some(line) = swing.line.checked_sub(dropped).and_then(|i| self.log.get_mut(i)) {
+                line.text = swing_text(&app.name, swing, at);
+            }
+        }
+        if (app.kib - swing.mark) * swing.direction >= step / 8 {
+            swing.mark = app.kib;
+            swing.mark_at = at;
+        }
+        // Turning round starts again from the far end; running out of steam,
+        // from here.
+        let (far, stalled) = (swing.best, at - swing.mark_at >= QUIET_MS);
+        if -ahead >= step {
+            app.settle(far, at);
+        } else if stalled {
+            app.settle(app.kib, at);
+        }
+    }
+
+    fn reached(&self, slack: i64) -> usize {
+        let mille = self.used_kib * 1000 / self.total_kib;
+        LEVELS.iter().filter(|start| mille >= **start - slack).count()
+    }
+
+    fn observe_level(&mut self) {
+        let was = self.level;
+        let now = self.reached(0).max(was.min(self.reached(SLACK)));
+        self.level = now;
+        let used = format!("{}% used", self.used_percent());
+        if now > was && now >= 2 {
+            let kind = if now == 3 { Kind::Full } else { Kind::Tight };
+            self.say(kind, format!("Memory is {}, {used}", LEVEL_WORDS[now]));
+        } else if now < was && now == 2 {
+            self.say(Kind::Tight, format!("Memory is easing, {used}"));
+        } else if now < 2 && was >= 2 {
+            self.say(Kind::Calm, format!("Memory has recovered, {used}"));
+        }
+    }
+
+    // ---------------------------------------------------------------- colors
+
+    fn assign_slots(&mut self) {
+        let keepers: Vec<&String> =
+            self.apps.iter().take(SLOT_KEEPERS).map(|app| &app.name).collect();
+        for slot in &mut self.slots {
+            if !keepers.contains(&&*slot) {
+                slot.clear();
+            }
+        }
+        for (rank, name) in keepers.iter().take(SLOTS).enumerate() {
+            if self.slots.contains(*name) {
                 continue;
+            }
+            let mut slot = self.slots.iter().position(String::is_empty);
+            if slot.is_none() && rank < SLOT_TAKERS {
+                slot = Some(smallest_owner(&self.slots, &keepers));
+            }
+            if let Some(slot) = slot {
+                self.slots[slot] = name.to_string();
+            }
+        }
+    }
+
+    fn stratum(&self) -> Stratum {
+        let size = |name: &String| {
+            self.apps.iter().find(|app| app.name == *name).map_or(0, |app| app.kib)
+        };
+        Stratum {
+            used_kib: self.used_kib,
+            total_kib: self.total_kib,
+            bands: std::array::from_fn(|i| size(&self.slots[i])),
+            owners: self.slots.clone(),
+        }
+    }
+
+    // ---------------------------------------------------------- what to show
+
+    /// The apps whose name contains the filter, biggest first.
+    pub fn matching(&self, filter: &str) -> Vec<&App> {
+        let wanted = filter.to_lowercase();
+        self.apps.iter().filter(|app| app.name.to_lowercase().contains(&wanted)).collect()
+    }
+
+    /// Work out which row is lit. If the arrows or a click moved the cursor
+    /// since the last frame, it moved over the list as it was then, so that is
+    /// the list that says which app was meant. Otherwise the cursor follows
+    /// the app.
+    pub fn follow_pick(&mut self, filter: &str, cursor: usize) -> usize {
+        if cursor != self.lit {
+            if let Some(name) = self.listed.get(cursor) {
+                self.picked = name.clone();
+            }
+        }
+        let rows: Vec<String> = self.matching(filter).iter().map(|app| app.name.clone()).collect();
+        let found = rows.iter().position(|name| *name == self.picked);
+        let row = found.unwrap_or_else(|| self.lit.min(rows.len().saturating_sub(1)));
+        // Filtered out is not forgotten; only an app that has quit loses its
+        // place.
+        let alive = self.apps.iter().any(|app| app.name == self.picked);
+        if let (false, Some(name)) = (alive, rows.get(row)) {
+            self.picked = name.clone();
+        }
+        self.listed = rows;
+        self.lit = row;
+        row
+    }
+
+    /// The app moving the most in one direction, if any is.
+    fn mover(&self, direction: i64) -> Option<&App> {
+        let mut found: Option<&App> = None;
+        for app in self.apps.iter().filter(|app| app.heading() == direction) {
+            if found.map_or(true, |best| app.change * direction > best.change * direction) {
+                found = Some(app);
+            }
+        }
+        found
+    }
+
+    /// The answer to "which app is using my memory, and is it growing?", in a
+    /// sentence, and which way the mood goes.
+    pub fn headline(&self) -> (String, i64) {
+        let Some(top) = self.apps.first() else {
+            return ("Waiting for the first reading.".into(), 0);
+        };
+        let when = format!("in {}", self.lately());
+        if let Some(grower) = self.mover(1) {
+            let lead = if std::ptr::eq(grower, top) {
+                "is the biggest and still growing"
+            } else {
+                "is growing"
             };
-            if delta.signum() == previous.amount.signum() && delta.abs() > previous.amount.abs() {
-                previous.amount = delta;
-                let index = previous.event.checked_sub(self.dropped);
-                if let Some(event) = index.and_then(|i| self.events.get_mut(i)) {
-                    event.text = moved(&name, delta);
-                }
-            }
+            return (format!("{} {lead}: up {} {when}.", grower.name, size(grower.change)), 1);
         }
-        // Every move, not just the apps above: one that quit drops out of the
-        // samples in view and would otherwise stay "moving" forever.
-        let over: Vec<_> = self
-            .moves
-            .keys()
-            .filter(|name| self.delta(name, time).abs() < HOT * 0.4)
-            .cloned()
-            .collect();
-        for name in over {
-            self.moves.remove(&name);
+        let biggest = format!("{} is the biggest at {}.", top.name, size(top.kib));
+        if let Some(app) = self.mover(-1) {
+            return (format!("{biggest} {} gave back {} {when}.", app.name, size(-app.change)), -1);
         }
-        if let Some(old) = self.load.filter(|old| *old != load) {
-            self.push(MemoryEvent {
-                born: time,
-                clock: clock.into(),
-                kind: EventKind::Load(load),
-                text: format!("● load {} → {}", old.name(), load.name()),
-            });
-        }
-        self.load = Some(load);
+        (format!("{biggest} Nothing is growing."), 0)
     }
-    fn push(&mut self, event: MemoryEvent) {
-        self.events.push(event);
-        if self.events.len() > MAX_EVENTS {
-            self.events.remove(0);
-            self.dropped += 1;
+
+    /// When the machine would fill if it carried on like this, or "" if it
+    /// would not soon.
+    pub fn outlook(&self) -> String {
+        let Some(base) = self.minute_ago(self.strata.len()) else {
+            return String::new();
+        };
+        let rise = self.used_kib - self.strata[base].used_kib;
+        if rise <= 0 || rise < self.total_kib / 100 {
+            return String::new();
         }
+        let elapsed = self.newest() - self.times[base];
+        let left = (self.total_kib - self.used_kib) * elapsed / rise;
+        if left > SOON_MS {
+            return String::new();
+        }
+        // Nobody can say to the second, until it is seconds.
+        let about = if left < 60_000 { left } else { left / 60_000 * 60_000 };
+        format!("full in about {} at this pace", span(about))
+    }
+
+    pub fn used_percent(&self) -> i64 {
+        percent_of(self.used_kib, self.total_kib)
     }
 }
 
-fn moved(name: &str, delta: f64) -> String {
-    format!(
-        "{} {name} {} GiB",
-        if delta > 0. { "▲" } else { "▼" },
-        signed_gib(delta)
-    )
-}
-pub fn signed_gib(bytes: f64) -> String {
-    format!(
-        "{}{}",
-        if bytes < 0. { "-" } else { "+" },
-        fixed(bytes.abs() / GIB, 1)
-    )
-}
-
-// ---------------------------------------------------------------- scenario
-
-struct Script {
-    name: &'static str,
-    gib: f64,
-    largest: f64,
-    processes: usize,
-    /// When it starts, how many seconds it takes, and the GiB it adds.
-    spikes: &'static [(f64, f64, f64)],
-}
-const fn script(
-    name: &'static str,
-    gib: f64,
-    largest: f64,
-    processes: usize,
-    spikes: &'static [(f64, f64, f64)],
-) -> Script {
-    Script {
-        name,
-        gib,
-        largest,
-        processes,
-        spikes,
+fn swing_text(name: &str, swing: &Swing, at: i64) -> String {
+    let now = size(swing.best);
+    if swing.from == 0 {
+        return format!("{name} opened, now {now}");
     }
+    let moved = size((swing.best - swing.from).abs());
+    let verb = if swing.direction > 0 { "grew" } else { "gave back" };
+    format!("{name} {verb} {moved} in {}, now {now}", span(at - swing.from_at))
 }
-const SCENARIO: [Script; 11] = [
-    script("chrome", 3.4, 0.7, 24, &[(5., 1.4, 2.3), (26., 1.1, -2.3)]),
-    script("docker", 2.0, 1.4, 9, &[]),
-    script("code", 1.9, 0.7, 17, &[]),
-    script("postgres", 1.4, 0.5, 12, &[]),
-    script("rust-analyzer", 0.9, 0.9, 1, &[]),
-    script("slack", 0.7, 0.3, 6, &[]),
-    script("figma", 0.6, 0.4, 5, &[]),
-    script("claude", 0.6, 0.3, 7, &[]),
-    script("node", 0.5, 0.2, 4, &[(16., 2.2, 0.9), (34., 1.6, -0.9)]),
-    script("redis-server", 0.4, 0.4, 1, &[]),
-    script("spotify", 0.3, 0.2, 4, &[]),
-];
-const SCENARIO_TOTAL: f64 = 18.;
-const SCENARIO_SYSTEM: f64 = 1.5;
-/// Every spike has been undone by now, so the script can start over unseen.
-pub const SCENARIO_SECONDS: f64 = 45.;
 
-fn ease(p: f64) -> f64 {
-    if p < 0.5 {
-        4. * p.powi(3)
+/// The slot whose owner comes last in the list.
+fn smallest_owner(slots: &[String], ranked: &[&String]) -> usize {
+    let rank = |slot: usize| ranked.iter().position(|name| **name == slots[slot]);
+    let mut found = 0;
+    for slot in 0..slots.len() {
+        if rank(slot) > rank(found) {
+            found = slot;
+        }
+    }
+    found
+}
+
+/// A whole percentage, rounded half up.
+pub fn percent_of(part: i64, whole: i64) -> i64 {
+    if whole > 0 {
+        (part * 200 + whole) / (whole * 2)
     } else {
-        1. - (-2. * p + 2.).powi(3) / 2.
+        0
     }
 }
 
-/// A scripted 18 GiB machine: chrome balloons at 5 s and the load goes high,
-/// node follows at 16 s and it goes crit, then both give it back. Drives `--sim`.
-pub fn scenario(seconds: f64) -> MemorySnapshot {
-    let t = seconds % SCENARIO_SECONDS;
-    let round = |v: f64| (v + 0.5).floor();
-    let apps: Vec<_> = SCENARIO
-        .iter()
-        .enumerate()
-        .map(|(i, app)| {
-            let mut grown = 0.;
-            for (at, duration, amount) in app.spikes {
-                grown += amount * ease(((t - at) / duration).clamp(0., 1.));
-            }
-            let wobble = app.gib * 0.008 * (seconds * 1.3 + i as f64 * 1.37).sin();
-            AppMemory {
-                name: app.name.into(),
-                bytes: round((app.gib + grown + wobble) * GIB),
-                processes: app.processes,
-                largest: round((app.largest + grown) * GIB),
-            }
-        })
-        .collect();
-    let held: f64 = apps.iter().map(|app| app.bytes).sum();
-    MemorySnapshot {
-        total: SCENARIO_TOTAL * GIB,
-        used: held + SCENARIO_SYSTEM * GIB,
-        apps,
+// ---------------------------------------------------------------------- words
+
+const GIB: i64 = 1_048_576;
+
+/// KiB as people say it: "512 KiB", "312 MiB", "2.1 GiB".
+pub fn size(kib: i64) -> String {
+    if kib < 1024 {
+        return format!("{kib} KiB");
+    }
+    let mib = (kib + 512) / 1024;
+    if mib < 1024 {
+        return format!("{mib} MiB");
+    }
+    let gib = tenths(kib, GIB);
+    if gib < 10_240 {
+        format!("{} GiB", decimal(gib))
+    } else {
+        format!("{} TiB", decimal(tenths(kib, GIB * 1024)))
     }
 }
 
-/// A tracker already `seconds` into the scenario, for stills.
-pub fn scenario_tracker(seconds: f64, step: f64) -> MemoryTracker {
-    let mut tracker = MemoryTracker::new();
-    for t in (0..).map(|i| i as f64 * step) {
-        if t > seconds {
-            break;
-        }
-        let clock = format!("12:00:{:02}", t.floor() as u64 % 60);
-        tracker.record(t, &scenario(t), &clock);
-    }
-    tracker
+/// `kib` in tenths of a unit, rounded half up.
+fn tenths(kib: i64, unit: i64) -> i64 {
+    (kib * 10 + unit / 2) / unit
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn app(name: &str, gib: f64) -> AppMemory {
-        grouped(name, gib * GIB, 1, gib * GIB)
+fn decimal(value: i64) -> String {
+    format!("{}.{}", value / 10, value % 10)
+}
+
+/// Milliseconds as "40s", "4m", "4m 5s" or "2h 3m".
+pub fn span(ms: i64) -> String {
+    let seconds = (ms / 1000).max(0);
+    let minutes = seconds / 60;
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else if minutes >= 60 {
+        format!("{}h {}m", minutes / 60, minutes % 60)
+    } else if seconds % 60 == 0 {
+        format!("{minutes}m")
+    } else {
+        format!("{minutes}m {}s", seconds % 60)
     }
-    fn process(name: &str, command: &str, rss: f64, shared: f64) -> ProcessMemory {
-        ProcessMemory {
-            name: name.into(),
-            command: command.into(),
-            rss,
-            shared,
-        }
-    }
-    fn grouped(name: &str, bytes: f64, processes: usize, largest: f64) -> AppMemory {
-        AppMemory {
-            name: name.into(),
-            bytes,
-            processes,
-            largest,
-        }
-    }
-    #[test]
-    fn processes_group_into_apps() {
-        let chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-        let helper = "/Applications/Google Chrome.app/Contents/Frameworks/X.app/Contents/MacOS/Helper --type=renderer";
-        assert_eq!(
-            group_apps(&[
-                process("Google", chrome, 100., 0.),
-                process("Helper", helper, 300., 0.),
-                process("node", "node a.js", 50., 0.),
-                process("[kthreadd]", "[kthreadd]", 0., 0.),
-            ]),
-            vec![
-                grouped("Google Chrome", 400., 2, 300.),
-                grouped("node", 50., 1, 50.)
-            ]
-        );
-    }
-    #[test]
-    fn shared_memory_counts_once() {
-        let backend = |rss| process("postgres", "postgres", rss, 800.);
-        assert_eq!(
-            group_apps(&[backend(900.), backend(900.), backend(1000.)]),
-            vec![grouped("postgres", 100. + 100. + 200. + 800., 3, 1000.)]
-        );
-    }
-    #[test]
-    fn app_names() {
-        for (name, command, expected) in [
-            ("vim", "vim /Applications/Foo.app/Contents/Info.plist", "vim"),
-            (
-                "vim",
-                "/usr/bin/vim /Applications/Foo.app/Contents/Info.plist",
-                "vim",
-            ),
-            ("nginx:", "nginx: worker process", "nginx"),
-            ("-zsh", "-zsh", "zsh"),
-            ("next-server (v1", "next-server (v16.4.3)", "next-server"),
-            ("node-MainThread", "node a.js", "node"),
-            ("(sd-pam)", "(sd-pam)", "(sd-pam)"),
-        ] {
-            assert_eq!(app_name(name, command), expected);
-        }
-    }
-    #[test]
-    fn growth_is_logged_once() {
-        let tracker = scenario_tracker(20., 1.);
-        assert_eq!(
-            tracker.events.iter().map(|e| e.kind).collect::<Vec<_>>(),
-            vec![
-                EventKind::Up,
-                EventKind::Load(Load::High),
-                EventKind::Up,
-                EventKind::Load(Load::Crit)
-            ]
-        );
-        let text = tracker.events[0].text.as_str();
-        assert!(
-            ["▲ chrome +2.2 GiB", "▲ chrome +2.3 GiB"].contains(&text),
-            "{text}"
-        );
-        assert_eq!(tracker.events[1].text, "● load nominal → high");
-    }
-    #[test]
-    fn quitting_is_logged_as_shrinking_and_can_happen_again() {
-        let mut tracker = MemoryTracker::new();
-        let mut run = |seconds: std::ops::Range<u32>, apps: Vec<AppMemory>| {
-            for t in seconds {
-                let snapshot = MemorySnapshot {
-                    total: 32. * GIB,
-                    used: 8. * GIB,
-                    apps: apps.clone(),
-                };
-                tracker.record(t as f64, &snapshot, "");
-            }
-        };
-        run(0..5, vec![app("ffmpeg", 2.), app("sh", 1.)]);
-        run(5..15, vec![app("sh", 1.)]);
-        run(15..20, vec![app("ffmpeg", 2.), app("sh", 1.)]);
-        let texts: Vec<_> = tracker.events.iter().map(|e| e.text.as_str()).collect();
-        assert_eq!(texts, vec!["▼ ffmpeg -2.0 GiB", "▲ ffmpeg +2.0 GiB"]);
-    }
-    #[test]
-    fn readings_interpolate_and_history_is_bounded() {
-        let mut tracker = MemoryTracker::new();
-        let reading = |used| MemorySnapshot {
-            total: 8. * GIB,
-            used,
-            apps: vec![app("a", 3.), app("b", 3.)],
-        };
-        tracker.record(0., &reading(2. * GIB), "");
-        tracker.record(2., &reading(4. * GIB), "");
-        assert_eq!(tracker.used(1.), 3. * GIB);
-        assert_eq!(tracker.used(-5.), 2. * GIB);
-        assert_eq!(tracker.used(99.), 4. * GIB);
-        let rows = tracker.rows(2.);
-        let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, vec!["a", "b", "system"]);
-        assert_eq!(rows[2].bytes, 0., "apps add up to more than is in use");
-        for t in 3..500 {
-            tracker.record(t as f64, &reading(t as f64), "");
-        }
-        assert_eq!(tracker.used(0.), 468.);
-    }
+}
+
+/// A moment as local "hh:mm:ss".
+pub fn time_of_day(at: i64, zone: i64) -> String {
+    let seconds = (at + zone * 60_000) / 1000 % 86_400;
+    format!("{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
 }

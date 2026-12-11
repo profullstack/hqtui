@@ -16,8 +16,8 @@ import subprocess
 import time
 from pathlib import Path
 
-from .memory import best_name, group_apps
 from .model import blank_sample, push
+from . import apps
 from . import sensors as hardware
 from . import traffic
 
@@ -68,7 +68,7 @@ class Collector:
         self.sample=blank_sample(); self.unavailable=[]
         self.slow_missing=[]
         self.http=traffic.HttpCollector()
-        self.previous={}; self.last=0.; self.last_slow=-1e9; self.cpu_previous={}; self.proc_previous={}
+        self.ticks=0; self.previous={}; self.last=0.; self.last_slow=-1e9; self.cpu_previous={}; self.proc_previous={}
         self.sample["system"].update(os=platform.system(),kernel=platform.release(),hostname=socket.gethostname(),shell=os.environ.get("SHELL",""),terminal=os.environ.get("TERM",""))
         self.sample["cpu"]["model"]=platform.processor() or platform.machine()
 
@@ -78,11 +78,12 @@ class Collector:
 
     def refresh(self, _dt=0):
         now=self.clock(); dt=now-self.last if self.last else 0.; self.last=now
-        s=self.sample; s["time"]=now
+        s=self.sample; s["time"]=now; self.ticks+=1
         self.unavailable=[]
         if platform.system()!="Linux" or not self.root.exists():
             self.unavailable=["native live metrics require Linux on this port"]
             self.portable()
+            if platform.system()=="Darwin": self.mac_reading()
             return
         try: self.linux(dt)
         except (OSError,ValueError,IndexError,KeyError) as error: self.unavailable.append("procfs: "+type(error).__name__)
@@ -104,8 +105,22 @@ class Collector:
                 rows.append(dict(pid=int(pid),cpu=float(cpu),mem=float(mem),rss=int(rss)*1024,user=user,name=name,command=name,threads=0,state="?"))
             except (ValueError,TypeError): continue
         self.sample["processes"]=rows
-        self.sample["apps"]=group_apps((p["name"].rsplit("/",1)[-1],p["command"],p["rss"],0) for p in rows)
         self.sample["system"]["processCount"]=len(rows)
+
+    def observed(self,reading):
+        # A look that failed is not news; the last good one stands.
+        if reading: self.sample["reading"]=reading
+
+    def mac_reading(self):
+        # The dashboard has no macOS memory counters in this port, so these are
+        # only for the memory screen.
+        total=(command(["sysctl","-n","hw.memsize"]) or "").strip()
+        if not total.isdecimal(): return
+        used=apps.mac_used(int(total),command(["vm_stat"]) or "")
+        text=command(["ps","-Ao","pid,rss,args"],timeout=4)
+        if used is None or not text: return
+        names=apps.parse_mac_names(command(["ps","-Ao","pid,ucomm"],timeout=4) or "")
+        self.observed(apps.take_reading(apps.parse_mac_processes(text,names),int(total),used))
 
     def linux(self,dt):
         s=self.sample; t=s["telemetry"]; cores=[]; stat=read(self.root/"stat")
@@ -142,6 +157,8 @@ class Collector:
         m["used"]=max(0,m["total"]-m["available"]); m["swapUsed"]=max(0,m["swapTotal"]-mem.get("SwapFree",0))
         push(m["history"],m["used"]/max(1,m["total"])*100)
         self.processes(dt)
+        # Every other tick: it opens two more files for every process.
+        if self.ticks%2==1: self.observed(apps.take_reading(apps.linux_processes(self.root),m["total"],m["used"]))
         uptime=read(self.root/"uptime").split()
         s["system"]["uptime"]=float(uptime[0]) if uptime else 0
         s["system"]["contextSwitches"]=t["kernel"]["contextSwitches"]
@@ -167,17 +184,9 @@ class Collector:
             except (OSError,ValueError,IndexError): continue
             if len(rows)>=10000: self.unavailable.append("process list truncated at 10000"); break
         self.proc_previous=current; s["processes"]=rows
-        s["apps"]=group_apps((best_name(p["name"],p["command"]),p["command"],p["rss"],self.shared(p) if p["rss"] else 0) for p in rows)
         s["system"]["processCount"]=len(rows); s["system"]["threadCount"]=sum(p["threads"] for p in rows)
         states=collections.Counter(p["state"] for p in rows)
         s["telemetry"]["states"].update(total=len(rows),running=states["R"],sleeping=states["S"]+states["D"],stopped=states["T"],zombie=states["Z"])
-
-    def shared(self,process):
-        """Resident bytes other processes may be holding too."""
-        kb=0
-        for line in read(self.root/str(process["pid"])/"status",8192).splitlines():
-            if line.startswith(("RssFile:","RssShmem:")): kb+=int(line.split()[1])
-        return kb*1024
 
     def network(self,dt):
         s=self.sample; n=s["network"]; old={i["name"]:i for i in s["telemetry"]["interfaces"]}; interfaces=[]

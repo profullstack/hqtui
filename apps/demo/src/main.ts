@@ -18,8 +18,9 @@ import {
 } from "./screens/index.ts";
 import { PIECES } from "./gallery/index.ts";
 import { findPiece, runGallery } from "./gallery/run.ts";
-import { scenario } from "./memory.ts";
 import { clock, num } from "./format.ts";
+import { observe } from "./memory/model.ts";
+import { PLAY_MS, PRELUDE, storyMemory, storyReading } from "./memory/story.ts";
 
 interface Options {
   /** A gallery piece to run instead, or "gallery" for the list of them. */
@@ -60,7 +61,7 @@ function parseArgs(argv: string[]): Options {
       case "-h":
       case "--help": printHelp(); process.exit(0);
       case "-v":
-      case "--version": console.log("hqtui-demo 0.16.1"); process.exit(0);
+      case "--version": console.log("hqtui-demo 0.17.0"); process.exit(0);
     }
   }
   return options;
@@ -122,20 +123,16 @@ async function main(): Promise<void> {
   state.screen = SCREENS.includes(options.screen) ? options.screen : "dashboard";
   state.themeIndex = Math.max(0, themeList.findIndex((t) => t.name === options.theme || t === (themes as never)[options.theme]));
 
-  // The memory screen keeps its own history: live readings, or a script of apps
-  // growing and shrinking when there is no machine behind them.
-  const simulated = collector.source.startsWith("simulated");
-  let memoryStart = performance.now();
-  const recordMemory = (): void => {
-    state.memoryNow = (performance.now() - memoryStart) / 1000;
-    const { memory, apps } = state.sample;
-    state.memory.record(
-      state.memoryNow,
-      simulated ? scenario(state.memoryNow) : { total: memory.total, used: memory.used, apps },
-      clock(),
-    );
+  // The memory screen's own story, when the machine is an invented one.
+  const simulated = state.source.startsWith("simulated");
+  let storyStep = PRELUDE;
+  const restartStory = () => {
+    if (!simulated) return;
+    storyStep = PRELUDE;
+    state.memory = storyMemory(storyStep);
   };
-  recordMemory();
+  restartStory();
+  if (state.sample.reading) observe(state.memory, state.sample.reading);
 
   const app = await createApp({
     copyMarkdown: true,
@@ -168,7 +165,7 @@ async function main(): Promise<void> {
       .refresh(elapsed)
       .then(() => {
         state.sample = collector.current();
-        if (!simulated) recordMemory();
+        if (state.sample.reading) observe(state.memory, state.sample.reading);
         state.sensorNote = collector.sensorNote ?? state.sensorNote;
         app.invalidate();
       })
@@ -182,18 +179,19 @@ async function main(): Promise<void> {
   // the demo look alive rather than stepping once a second.
   const animate = setInterval(() => {
     if (state.paused) return;
-    if (simulated) recordMemory();
-    if (state.screen === "memory") {
-      // Drawn between samples as well, so the chart scrolls and the bars glide.
-      state.memoryNow = (performance.now() - memoryStart) / 1000;
-      app.invalidate();
-    }
     if (options.real) return;
     void collector.refresh(0.1);
     state.sample = collector.current();
     app.invalidate();
   }, 100);
   animate.unref?.();
+
+  const story = setInterval(() => {
+    if (state.paused || !simulated) return;
+    observe(state.memory, storyReading(storyStep++));
+    app.invalidate();
+  }, PLAY_MS);
+  story.unref?.();
 
   app.on("frame", (stats) => {
     state.fps = stats.fps;
@@ -269,12 +267,7 @@ async function main(): Promise<void> {
         return;
       case "r":
         if (state.screen === "world") state.worldZoom = false;
-        if (state.screen === "memory" && simulated) {
-          // Replay the script from the top.
-          memoryStart = performance.now();
-          state.memory.reset();
-          recordMemory();
-        }
+        if (state.screen === "memory") restartStory();
         return;
       case "f10": app.quit(); return;
       case "ctrl+k":
@@ -343,8 +336,8 @@ async function main(): Promise<void> {
         case "themes": themesScreen(body, state, theme); break;
         case "input": inputScreen(body, state, theme); break;
         case "stress": stressScreen(body, state, theme); break;
-        case "memory": memoryScreen(body, state, theme); break;
         case "world": worldScreen(body, state, theme); break;
+        case "memory": memoryScreen(body, state, theme); break;
         default: dashboardScreen(body, state, theme); break;
       }
     });
@@ -363,7 +356,6 @@ async function main(): Promise<void> {
         { key: "c", label: "Collapse", active: app.collapseBorders, onPress: () => press("c") },
         { key: "F6", label: `Sort: ${state.sort}`, onPress: () => press("f6") },
         ...(state.screen === "dashboard" ? [{ key: "Enter", label: "Kill", onPress: () => openKillDialog(state) }] : []),
-        ...(state.screen === "memory" && simulated ? [{ key: "r", label: "Replay", onPress: () => press("r") }] : []),
         { key: "^K", label: "Palette", onPress: () => press("ctrl+k") },
         { key: "Tab", label: "Focus", onPress: () => app.focusNext() },
         { key: "q", label: "Quit", onPress: () => press("q") },
@@ -414,6 +406,7 @@ async function main(): Promise<void> {
   app.on("exit", () => {
     clearInterval(poll);
     clearInterval(animate);
+    clearInterval(story);
   });
 
   await app.start();

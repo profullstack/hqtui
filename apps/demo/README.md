@@ -139,25 +139,25 @@ country list and the map are two views of one selection, so the arrows move the
 highlight too.
 
 ### memory
-Which app is eating your memory, and which one is growing right now. Every process
-of an app is added up, so Chrome's two dozen helpers are one row. Each row shows
-what it did over the last four seconds; one that grows by half a GiB turns amber
-and is logged with the time, and so is the load crossing 85% (high) or 95%
-(critical). The arrows pick an app to inspect, and the cursor stays on that app
-when the ranking changes; `F3` filters the list.
+Which app is using my memory, and is it growing? Press `m`. The first line answers
+in a sentence, and the rest is the evidence:
 
-With `--sim` it plays a 45-second script instead (`r` replays it):
+- **The ribbon** is the whole machine: the biggest apps, the rest, and what is free,
+  with how full it is in words (roomy, filling up, tight, nearly full).
+- **Layers** is memory over time. Each big app is a layer, so one that grows is a band
+  getting thicker. The app you picked stays bright.
+- **Apps** adds up every process of a program, biggest first. The change column covers
+  the last minute, and the bar beside it leans right for growing and left for shrinking.
+  `F3` filters by name.
+- **Noticed** logs what is worth knowing, once each: an app that grew or shrank a lot, one
+  that quit while holding a lot, the machine getting tight or recovering.
 
-```bash
-bunx @profullstack/hqtui-demo@latest --sim --screen memory
-```
-
-Memory an app's processes share is counted once on Linux, not once per process.
-Plain resident size would show a busy postgres holding several times the memory in
-the machine. `system` is what is in use that no process accounts for.
-
-The idea and the feature set are [ram](https://github.com/cesarferreira/ram) by
-Cesar Ferreira.
+Pick an app with the arrows or the mouse; the choice stays on it while the list
+reorders. On Linux the pages an app's processes share are counted once, so fifty
+database workers are not fifty databases. On macOS an application's helpers count
+as the application. macOS and Windows do not say which pages are shared, so there an
+app of many processes reads high. With `--sim` it plays an invented night at an
+observatory, over and over; `r` starts it again.
 
 ### gallery
 Sixteen small apps that show off the library, listed by `hqtui-demo gallery` and

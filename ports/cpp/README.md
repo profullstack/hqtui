@@ -6,7 +6,7 @@ rendered output is borrowed as `std::string_view` until the next encode call.
 Both static and shared linking work. Public APIs remain experimental.
 
 The eleven-screen native demo now renders the TypeScript reference layouts, using
-the C renderer plus C++ widgets and Linux collectors. All 268 screen-body reference
+the C renderer plus C++ widgets and Linux collectors. All 360 screen-body reference
 frames match exactly on Linux. This is not a claim that every library API, OS
 collector or interaction is complete. [Acceptance checklist](../c/STATUS.md).
 

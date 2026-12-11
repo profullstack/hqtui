@@ -87,7 +87,7 @@ pub fn render<'a>(ui: &mut Container<'a>, s: &'a State) {
         },
     );
     ui.spacer(1);
-    let mut items = vec![
+    let items = vec![
         StatusItem::new("Help").key("F1"),
         StatusItem::new(format!("Theme ({})", ui.theme().name)).key("F2"),
         StatusItem {
@@ -107,15 +107,10 @@ pub fn render<'a>(ui: &mut Container<'a>, s: &'a State) {
             ..Default::default()
         },
         StatusItem::new(format!("Sort: {}", ["cpu", "mem", "pid", "name"][s.sort])).key("F6"),
-    ];
-    if s.screen == MEMORY && !s.real {
-        items.push(StatusItem::new("Replay").key("r"));
-    }
-    items.extend([
         StatusItem::new("Palette").key("^K"),
         StatusItem::new("Screen").key("Tab"),
         StatusItem::new("Quit").key("q"),
-    ]);
+    ];
     ui.status_bar(StatusBarOptions {
         items,
         right: vec![StatusItem::new(format!(

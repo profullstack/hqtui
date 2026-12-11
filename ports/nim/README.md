@@ -91,7 +91,7 @@ TypeScript API independently: modal content uses protocol fields rather than
 arbitrary nested widgets, and input is not a high-level event/callback API.
 
 `nimble test` runs the API suite and replays the `demo-parity` conformance
-and `demo-memory` groups (268 TypeScript reference frames). The shared binding runner checks the
+and `demo-memory` groups (360 TypeScript reference frames). The shared binding runner checks the
 same frames across Ruby, PHP, Perl and Nim, plus interactive behaviour:
 
 ```sh
@@ -102,7 +102,7 @@ HQTUI_BINDING_COMMANDS="{\"nim\":[\"sh\",\"$PWD/ports/nim/tests/run.sh\"]}" \
 ports/nim/build/widgets
 ```
 
-On macOS use `.dylib`. The shared runner checks 268 exact TypeScript reference
+On macOS use `.dylib`. The shared runner checks 360 exact TypeScript reference
 frames, six custom frames, all eleven interactive tabs, resizing, quit/SIGTERM
 terminal restoration, and Linux live and injected collector data. The Nim API
 suite also checks UTF-8, diff output, failed updates, errors and move ownership.

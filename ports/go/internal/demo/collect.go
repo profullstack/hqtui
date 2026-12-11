@@ -63,6 +63,9 @@ type collector struct {
 	procs                map[string]float64
 	last, slow           time.Time
 	missing, slowMissing []string
+	// What the memory screen is shown, or nil until every process has been read.
+	// Never changed once made, so the screen may keep it.
+	reading *reading
 }
 
 func newCollector() *collector {
@@ -204,7 +207,6 @@ func (c *collector) processes(dt float64) {
 	}
 	// Grouped from every process, where the table below stops at a limit.
 	memory := []processMemory{}
-	delete(c.sample, "apps")
 	rows := []any{}
 	current := map[string]float64{}
 	entries, err := os.ReadDir("/proc")
@@ -238,25 +240,22 @@ func (c *collector) processes(dt float64) {
 		}
 		rss := math.Max(0, number(f[21])) * float64(os.Getpagesize())
 		name := raw[start+1 : end]
-		cmd := strings.TrimSpace(strings.ReplaceAll(readFile(filepath.Join(base, "cmdline")), "\x00", " "))
+		cmdline := readFile(filepath.Join(base, "cmdline"))
+		cmd := strings.TrimSpace(strings.ReplaceAll(cmdline, "\x00", " "))
 		if cmd == "" {
 			cmd = name
 		}
 		user := "—"
-		shared := 0.
-		for _, line := range strings.Split(readFile(filepath.Join(base, "status")), "\n") {
+		status := readFile(filepath.Join(base, "status"))
+		for _, line := range strings.Split(status, "\n") {
 			parts := strings.Fields(line)
-			if len(parts) < 2 {
-				continue
-			}
-			switch parts[0] {
-			case "Uid:":
+			if len(parts) >= 2 && parts[0] == "Uid:" {
 				user = parts[1]
-			case "RssFile:", "RssShmem:":
-				shared += number(parts[1]) * 1024
 			}
 		}
-		memory = append(memory, processMemory{bestName(name, processName(cmd)), cmd, rss, shared})
+		if p, ok := parseStatus(status, cmdline); ok {
+			memory = append(memory, p)
+		}
 		threads += number(f[17])
 		if len(rows) >= 10000 {
 			continue
@@ -266,12 +265,10 @@ func (c *collector) processes(dt float64) {
 			c.missing = append(c.missing, "process list truncated at 10000")
 		}
 	}
-	if len(memory) > 0 {
-		apps := []any{}
-		for _, app := range groupApps(memory) {
-			apps = append(apps, object{"name": app.Name, "bytes": app.Bytes, "processes": app.Processes, "largest": app.Largest})
-		}
-		c.sample["apps"] = apps
+	total := obj(c.sample["memory"])
+	// A look that failed is not news; the last good one stands.
+	if r := takeReading(memory, num(total["total"]), num(total["used"]), time.Now()); r != nil {
+		c.reading = r
 	}
 	c.procs = current
 	c.sample["processes"] = rows

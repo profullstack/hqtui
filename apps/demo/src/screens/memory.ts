@@ -1,298 +1,471 @@
-import type { Color, Container, Size, Surface, Theme } from "@profullstack/hqtui";
-import { mix, seriesColor } from "@profullstack/hqtui";
-import { focusPane, pane, panelGap, scrollPane, type DemoState, type Pane } from "../state.ts";
-import { bytes, num, percent } from "../format.ts";
+import type { Container, Surface, Theme } from "@profullstack/hqtui";
+import { mix } from "@profullstack/hqtui";
 import {
-  CHART_SPAN, CRIT, HIGH, HOT, LAG, TREND_SPAN, loadOf, signedGib, type AppRow, type Load, type MemoryTracker,
-} from "../memory.ts";
+  bigStep, followPick, heading, headline, LEVELS, LEVEL_WORDS, matching, outlook, percentOf, size, span, timeOfDay,
+  usedPercent, watchedMs, type App, type LogLine, type Memory, type Stratum,
+} from "../memory/model.ts";
+import { focusPane, pane, panelGap, scrollPane, type DemoState } from "../state.ts";
 
-const GIB = 1024 ** 3;
-const SPARK = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
-/** A cell whose left n eighths are one color and the rest another. */
-const EIGHTHS = [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"];
-/** Apps with a segment of their own in the stacked bar; the rest are "other". */
-const SEGMENTS = 10;
-const SPARK_WIDTH = 8;
-const BAR_WIDTH = 16;
-/** The bottom of the chart, as a share of memory: an idle machine is not at 0. */
-const CHART_FLOOR = 0.2;
-
-function loadColor(theme: Theme, load: Load): Color {
-  return load === "crit" ? theme.danger : load === "high" ? theme.warning : theme.success;
+/** The table columns used here. */
+interface AppColumn {
+  key: string;
+  title: string;
+  width: number;
+  align?: "right";
+  color?: number | ((app: App) => number);
+  render?: (app: App) => string;
 }
 
-/** Twelve distinguishable colors from a theme that defines six. */
-function appColor(theme: Theme, row: AppRow): Color {
-  if (row.group) return theme.muted;
-  const color = seriesColor(theme, row.color);
-  return row.color % (theme.graph.length * 2) >= theme.graph.length ? mix(color, theme.background, 0.45) : color;
+const BOLD = 1;
+/** Eighths of a cell, for bars that grow to the right and for ones that grow up. */
+const RIGHTWARD = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"];
+const UPWARD = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+const SHARE_WIDTH = 10;
+const LEAN_REACH = 5;
+const SPARK_WIDTH = 16;
+/** Readings to one column of a spark. */
+const SPARK_STRIDE = 4;
+
+/** Which app is using the memory, and is it growing? */
+export function memoryScreen(ui: Container, state: DemoState, theme: Theme): void {
+  const tall = ui.height >= 24;
+  // Settled before anything is drawn, because every panel shows which app it is.
+  const rows = matching(state.memory, state.filter);
+  const cursor = pane(state, "memory.apps", rows.length);
+  cursor.selected = followPick(state.memory, rows, cursor.selected);
+  machinePanel(ui, state, theme, tall);
+  if (tall && ui.width >= 100) wideBody(ui, state, theme);
+  else smallBody(ui, state, theme, tall);
 }
 
-/** Growing fast enough to have raised an event. */
-function hot(row: AppRow): boolean {
-  return !row.group && row.delta > HOT;
+/** History and the picked app above, the list and the log below. */
+function wideBody(ui: Container, state: DemoState, theme: Theme): void {
+  const gap = panelGap(state);
+  const upper = Math.max(10, Math.floor(((ui.height - 6) * 2) / 5));
+  const logWidth = Math.max(44, Math.min(60, Math.floor((ui.width * 2) / 5)));
+  ui.row({ size: upper, gap, bordered: true }, (row) => {
+    layersPanel(row, state, theme);
+    pickedPanel(row, state, theme, 38);
+  });
+  ui.row({ size: "1fr", gap, bordered: true }, (row) => {
+    appsPanel(row, state, theme);
+    logPanel(row, state, theme, logWidth);
+  });
 }
 
-/** Moving enough to be worth a number in the delta column. */
-function moving(row: AppRow): boolean {
-  return !row.group && Math.abs(row.delta) >= 0.1 * GIB;
+/** Two columns: what there is on the left, what has been happening on the right. */
+function smallBody(ui: Container, state: DemoState, theme: Theme, tall: boolean): void {
+  const gap = panelGap(state);
+  const right = Math.floor((ui.width * 2) / 5);
+  const upper = Math.max(5, Math.floor((ui.height - 5) / 2));
+  ui.row({ size: "1fr", gap, bordered: true }, (row) => {
+    row.column({ width: "1fr", bordered: true }, (column) => {
+      appsPanel(column, state, theme);
+      if (tall) pickedPanel(column, state, theme, 9);
+    });
+    row.column({ width: right, bordered: true }, (column) => {
+      layersPanel(column, state, theme, upper);
+      logPanel(column, state, theme);
+    });
+  });
+}
+
+// -------------------------------------------------------------------- colors
+
+function levelColor(theme: Theme, level: number): number {
+  return [theme.success, theme.accent, theme.warning, theme.danger][level];
+}
+
+/** Growing is the thing to worry about, so it is the warm color. */
+function changeColor(theme: Theme, memory: Memory, app: App): number {
+  const way = heading(app);
+  if (way > 0) return app.change >= bigStep(memory) ? theme.danger : theme.warning;
+  return way < 0 ? theme.success : theme.muted;
+}
+
+/** The color an app has everywhere on the screen, or muted when it is too small to have one. */
+function appColor(theme: Theme, memory: Memory, name: string): number {
+  const slot = memory.slots.indexOf(name);
+  return slot < 0 ? theme.muted : theme.graph[slot % theme.graph.length];
+}
+
+/** Everything that is not one of the colored apps. */
+function restColor(theme: Theme): number {
+  return mix(theme.background, theme.muted, 0.45);
+}
+
+// ------------------------------------------------------------------- machine
+
+function machinePanel(ui: Container, state: DemoState, theme: Theme, tall: boolean): void {
+  const memory = state.memory;
+  const ready = memory.count > 0;
+  const color = ready ? levelColor(theme, memory.level) : theme.muted;
+  ui.panel({
+    title: "Memory",
+    subtitle: ready ? LEVEL_WORDS[memory.level] : "",
+    subtitleColor: color,
+    borderColor: color,
+    footer: state.source.startsWith("simulated") ? "an invented night at an observatory · r starts it over" : "",
+    size: tall ? 6 : 5,
+  }, (p) => {
+    const said = headline(memory);
+    const mood = said.mood > 0 ? theme.warning : said.mood < 0 ? theme.success : theme.foreground;
+    p.text(said.text, { fg: mood, bold: true, size: 1 });
+    p.draw((s) => drawRibbon(s, memory, theme), { size: tall ? 2 : 1 });
+    p.draw((s) => drawTotals(s, memory, theme), { size: 1 });
+  });
+}
+
+interface Segment {
+  label: string;
+  kib: number;
+  color: number;
+  free: boolean;
+}
+
+/** The whole machine, cut up: the colored apps, everything else, and what is free. */
+function segments(memory: Memory, theme: Theme): Segment[] {
+  const out: Segment[] = [];
+  let held = 0;
+  for (const app of memory.apps) {
+    if (!memory.slots.includes(app.name)) continue;
+    out.push({ label: app.name, kib: app.kib, color: appColor(theme, memory, app.name), free: false });
+    held += app.kib;
+  }
+  out.push({ label: "the rest", kib: Math.max(0, memory.usedKib - held), color: restColor(theme), free: false });
+  out.push({ label: "free", kib: Math.max(0, memory.totalKib - memory.usedKib), color: theme.background, free: true });
+  return out;
+}
+
+function drawRibbon(s: Surface, memory: Memory, theme: Theme): void {
+  if (memory.count === 0) return;
+  const parts = segments(memory, theme);
+  const whole = Math.max(1, parts.reduce((sum, part) => sum + part.kib, 0));
+  let before = 0;
+  for (const part of parts) {
+    const x = Math.floor((before * s.width) / whole);
+    before += part.kib;
+    drawSegment(s, part, x, Math.floor((before * s.width) / whole) - x, theme);
+  }
+}
+
+function drawSegment(s: Surface, part: Segment, x: number, width: number, theme: Theme): void {
+  const bg = part.color;
+  if (part.free) s.fillRect(x, 0, width, s.height, { fg: theme.border, bg }, "·".codePointAt(0));
+  else s.fillRect(x, 0, width, s.height, { bg });
+  // Too narrow for a few letters of the name is better left as plain color.
+  if (width < 6) return;
+  const fg = part.free ? theme.muted : part.label === "the rest" ? theme.foreground : theme.background;
+  const style = { fg, bg, attrs: BOLD, maxWidth: width - 2 };
+  s.text(x + 1, 0, part.label, style);
+  if (s.height > 1) s.text(x + 1, 1, size(part.kib), { ...style, attrs: 0 });
+}
+
+function drawTotals(s: Surface, memory: Memory, theme: Theme): void {
+  if (memory.count === 0) return;
+  const color = levelColor(theme, memory.level);
+  let x = s.text(0, 0, `${usedPercent(memory)}% full`, { fg: color, attrs: BOLD });
+  x += s.text(x, 0, `, ${LEVEL_WORDS[memory.level]}`, { fg: color });
+  const free = size(Math.max(0, memory.totalKib - memory.usedKib));
+  x += s.text(x, 0, `   ${size(memory.usedKib)} used of ${size(memory.totalKib)}, ${free} free`, { fg: theme.foreground });
+  const soon = outlook(memory);
+  if (soon && x + soon.length + 3 <= s.width) s.text(s.width - soon.length, 0, soon, { fg: theme.warning });
+}
+
+// -------------------------------------------------------------------- layers
+
+function layersPanel(ui: Container, state: DemoState, theme: Theme, height?: number): void {
+  const memory = state.memory;
+  ui.panel({
+    title: "Layers",
+    subtitle: memory.picked,
+    subtitleColor: appColor(theme, memory, memory.picked),
+    borderColor: theme.primary,
+    size: height ?? "1fr",
+  }, (p) => {
+    p.draw((s) => {
+      drawTightLine(s, theme);
+      drawLayers(s, memory, theme);
+    });
+  });
+}
+
+/** Where "tight" begins. The layers are drawn over it, so it shows until they reach it. */
+function drawTightLine(s: Surface, theme: Theme): void {
+  const y = Math.floor((s.height * (1000 - LEVELS[1])) / 1000);
+  for (let x = 0; x < s.width; x += 3) s.char(x, y, "·", { fg: theme.muted });
+  s.text(0, y, `${LEVEL_WORDS[2]} `, { fg: theme.muted });
+}
+
+/** One color for each slot and one for the rest. The picked app stays bright. */
+function layerColors(memory: Memory, theme: Theme): number[] {
+  const lit = memory.slots.indexOf(memory.picked);
+  const colors = memory.slots.map((_, i) => {
+    const full = theme.graph[i % theme.graph.length];
+    return lit < 0 || lit === i ? full : mix(theme.background, full, 0.55);
+  });
+  return [...colors, restColor(theme)];
 }
 
 /**
- * Keep the cursor on the app it was put on. Rows trade places as apps grow, and
- * a cursor that stayed on a row number would inspect a different app each time.
+ * Memory over time, like rock strata: one column to a reading, newest on the
+ * right, and two pixels to a cell. The apps keep their place in the pile, so
+ * one that grows is a layer that gets thicker.
  */
-function followApp(state: DemoState, p: Pane, names: string[]): void {
-  const cursor = state.memoryCursor;
-  // Anything that moved the pane since the last frame was the user choosing.
-  if (p.selected !== cursor.index) cursor.name = cursor.order[p.selected] ?? names[p.selected] ?? "";
-  const found = names.indexOf(cursor.name);
-  if (found < 0) cursor.name = names[0] ?? "";
-  cursor.index = Math.max(0, found);
-  cursor.order = names;
-  p.selected = cursor.index;
-}
-
-function sparkline(tracker: MemoryTracker, name: string, time: number): string {
-  const step = TREND_SPAN / SPARK_WIDTH;
-  const values: number[] = [];
-  for (let i = SPARK_WIDTH - 1; i >= 0; i--) values.push(tracker.bytes(name, time - i * step));
-  const low = Math.min(...values);
-  // A wiggle of a few MiB is noise, and stretching it to full height lies.
-  const range = Math.max(Math.max(...values) - low, 0.05 * GIB);
-  return values.map((v) => SPARK[Math.min(7, Math.floor(((v - low) / range) * 8))]).join("");
-}
-
-/** The whole machine as one bar: each app, "other", "system", then what is free. */
-function drawStack(surface: Surface, rows: AppRow[], total: number, theme: Theme): void {
-  const w = surface.width;
-  const apps = rows.filter((row) => !row.group);
-  const segments: { value: number; color: Color }[] = apps.slice(0, SEGMENTS).map((row) => ({
-    value: row.bytes,
-    color: hot(row) ? theme.warning : appColor(theme, row),
-  }));
-  segments.push({ value: apps.slice(SEGMENTS).reduce((sum, row) => sum + row.bytes, 0), color: theme.border });
-  segments.push({ value: rows.find((row) => row.group)?.bytes ?? 0, color: theme.muted });
-
-  // Where each segment ends, in eighths of a column, which is as fine as a
-  // terminal can draw an edge.
-  const ends: number[] = [];
-  let sum = 0;
-  for (const segment of segments) {
-    sum += segment.value;
-    ends.push(Math.min(w * 8, Math.floor((sum / Math.max(1, total)) * w * 8 + 0.5)));
-  }
-  const colorAt = (eighth: number): Color => {
-    const i = ends.findIndex((end) => eighth < end);
-    return i < 0 ? theme.background : segments[i].color;
-  };
-  for (let x = 0; x < w; x++) {
-    const left = colorAt(x * 8);
-    let edge = 8;
-    for (let e = 1; e < 8; e++) {
-      if (colorAt(x * 8 + e) !== left) {
-        edge = e;
-        break;
-      }
-    }
-    const right = edge === 8 ? left : colorAt(x * 8 + edge);
-    // Free memory: a dotted floor, so the bar's empty end still reads as bar.
-    const free = edge === 8 && left === theme.background;
-    for (let y = 0; y < Math.min(2, surface.height); y++) {
-      if (free) surface.char(x, y, y === 1 && x % 2 === 0 ? "·" : " ", { fg: theme.muted });
-      else surface.char(x, y, EIGHTHS[edge], { fg: left, bg: right });
+function drawLayers(s: Surface, memory: Memory, theme: Theme): void {
+  const colors = layerColors(memory, theme);
+  const first = memory.strata.length - s.width;
+  for (let x = 0; x < s.width; x++) {
+    const stratum = memory.strata[first + x];
+    if (!stratum) continue;
+    const tops = layerTops(stratum, s.height * 2);
+    const color = (pixel: number) => colors[ownedLayer(memory, stratum, layerAt(tops, pixel))];
+    for (let y = 0; y < s.height; y++) {
+      const pixel = (s.height - 1 - y) * 2;
+      drawPixelPair(s, x, y, color(pixel + 1), color(pixel), theme);
     }
   }
-  if (surface.height < 3) return;
-  for (const [ratio, label, color] of [[HIGH, "high", theme.warning], [CRIT, "crit", theme.danger]] as const) {
-    const x = Math.floor(ratio * w + 0.5) - 1;
-    surface.text(x - 5, 2, label, { fg: theme.muted });
-    surface.text(x, 2, "▲", { fg: color });
-  }
 }
 
-/** Memory in use over the last CHART_SPAN seconds, amber and red past the marks. */
-function drawChart(surface: Surface, tracker: MemoryTracker, time: number, theme: Theme): void {
-  const gutter = 5;
-  const w = surface.width - gutter;
-  const h = surface.height - 1;
-  if (w < 8 || h < 3) return;
-  const units = h * 2;
-  const level = (ratio: number): number => ((ratio - CHART_FLOOR) / (1 - CHART_FLOOR)) * units;
-  const step = CHART_SPAN / w;
-  // Snapped to whole columns, so the curve scrolls rather than shimmering.
-  const newest = Math.floor(time / step) * step;
-  const mark = h - 1 - Math.floor(level(HIGH) / 2);
-  for (let x = 0; x < w; x++) {
-    const ratio = tracker.used(newest - (w - 1 - x) * step) / Math.max(1, tracker.total);
-    const color = loadColor(theme, loadOf(ratio));
-    const fill = mix(theme.background, color, 0.22);
-    // Half-cells filled: the last of them is the line, the rest its shade.
-    const top = Math.max(1, Math.min(units, Math.floor(level(ratio))));
-    for (let y = 0; y < h; y++) {
-      const below = (h - 1 - y) * 2;
-      if (below + 2 < top) surface.char(gutter + x, y, "█", { fg: fill });
-      else if (below + 2 === top) surface.char(gutter + x, y, "▀", { fg: color, bg: fill });
-      else if (below + 1 === top) surface.char(gutter + x, y, "▄", { fg: color });
-      else if (y === mark && x % 2 === 0) surface.char(gutter + x, y, "╌", { fg: theme.muted });
-    }
-  }
-  surface.text(0, 0, "100%", { fg: theme.muted });
-  surface.text(0, mark, " 85%", { fg: theme.muted });
-  surface.text(0, h - 1, " 20%", { fg: theme.muted });
-  surface.text(gutter, h, `-${CHART_SPAN}s`, { fg: theme.muted });
-  surface.text(gutter + w - 3, h, "now", { fg: theme.muted });
+/** The pixel at which each layer ends, counting up from the floor. */
+function layerTops(stratum: Stratum, height: number): number[] {
+  const filled = Math.min(height, Math.floor((stratum.usedKib * height) / stratum.totalKib));
+  const held = stratum.bands.reduce((sum, kib) => sum + kib, 0);
+  // Apps can hold file pages the machine counts as free, so they may add up to more than is used.
+  const whole = Math.max(1, stratum.usedKib, held);
+  let below = 0;
+  const tops = stratum.bands.map((kib) => {
+    below += kib;
+    return Math.floor((below * filled) / whole);
+  });
+  return [...tops, filled];
 }
 
-function appsPanel(ui: Container, state: DemoState, theme: Theme, all: AppRow[], used: number, size: { width?: Size; size?: Size }): void {
-  const filter = state.filter.toLowerCase();
-  const rows = filter ? all.filter((row) => row.name.toLowerCase().includes(filter)) : all;
-  const tracker = state.memory;
-  const time = state.memoryNow - LAG;
-  const share = (row: AppRow): number => row.bytes / Math.max(1, used);
+/** The layer a pixel is in, or -1 for the free space above them all. */
+function layerAt(tops: number[], pixel: number): number {
+  return tops.findIndex((top) => pixel < top);
+}
+
+/** A layer whose color has since gone to another app joins the rest, rather than look like that app. */
+function ownedLayer(memory: Memory, stratum: Stratum, layer: number): number {
+  if (layer < 0 || layer >= memory.slots.length) return layer;
+  const owner = memory.slots[layer];
+  return owner === "" || owner === stratum.owners[layer] ? layer : memory.slots.length;
+}
+
+/** A cell with a color in each half, either of which may be missing. */
+function drawPixelPair(
+  s: Surface, x: number, y: number, upper: number | undefined, lower: number | undefined, theme: Theme,
+): void {
+  if (lower === undefined) return;
+  if (upper === undefined) s.char(x, y, "▄", { fg: lower, bg: theme.background });
+  else s.char(x, y, upper === lower ? "█" : "▀", { fg: upper, bg: lower });
+}
+
+// ---------------------------------------------------------------------- apps
+
+function appsPanel(ui: Container, state: DemoState, theme: Theme): void {
+  const memory = state.memory;
+  const rows = matching(memory, state.filter);
+  const running = rows.reduce((sum, app) => sum + app.processes, 0);
   ui.panel({
-    title: "Apps by memory",
-    subtitle: filter ? `filter: ${state.filter}` : `${all.filter((row) => !row.group).length} apps`,
-    borderColor: theme.primary,
-    ...size,
+    title: "Apps",
+    subtitle: state.filter ? `filter: ${state.filter}` : `${rows.length} apps, ${running} processes`,
+    borderColor: theme.accent,
+    size: "1fr",
   }, (p) => {
-    const list = pane(state, "memory.apps", rows.length);
-    followApp(state, list, rows.map((row) => row.name));
-    const largest = Math.max(1, ...rows.map((row) => row.bytes));
-    const wide = p.width >= 64;
-    p.table<AppRow>({
+    const cursor = pane(state, "memory.apps", rows.length);
+    cursor.offset = windowStart(cursor.offset, cursor.selected, p.height - 1, rows.length);
+    if (rows.length === 0) {
+      p.label(state.filter ? "No app has that in its name." : "Waiting for the first reading.");
+      return;
+    }
+    p.table({
       rows,
-      selected: list.selected,
-      offset: list.offset,
-      followSelection: true,
+      columns: columnsFor(p.width, memory, rows, theme),
+      selected: cursor.selected,
+      offset: cursor.offset,
       scrollbar: true,
-      size: "1fr",
-      onScroll: (delta) => scrollPane(list, delta),
+      onScroll: (delta) => scrollPane(cursor, delta),
       onFocus: () => focusPane(state, "memory.apps"),
-      onSelectRow: (row) => { list.selected = list.offset + row; },
-      columns: [
-        { key: "color", title: " ", width: 1, render: () => "■", color: (row) => appColor(theme, row) },
-        { key: "name", title: "App", width: "1fr", min: 8, color: (row) => (row.group ? theme.muted : theme.foreground) },
-        ...(wide ? [{
-          key: "bar",
-          title: "",
-          width: BAR_WIDTH,
-          render: (row: AppRow) => "━".repeat(Math.floor((row.bytes / largest) * BAR_WIDTH + 0.5)),
-          color: (row: AppRow) => (hot(row) ? theme.warning : appColor(theme, row)),
-        }] : []),
-        { key: "bytes", title: "Used", width: 10, align: "right", render: (row) => bytes(row.bytes), color: (row) => (hot(row) ? theme.warning : theme.foreground) },
-        { key: "share", title: "Share", width: 5, align: "right", render: (row) => percent(share(row)), color: theme.muted },
-        ...(wide ? [{
-          key: "spark",
-          title: `Last ${TREND_SPAN}s`,
-          width: SPARK_WIDTH,
-          render: (row: AppRow) => (row.group ? "" : sparkline(tracker, row.name, time)),
-          color: (row: AppRow) => (hot(row) ? theme.warning : theme.muted),
-        }] : []),
-        {
-          key: "delta",
-          title: "±GiB",
-          width: 7,
-          align: "right",
-          render: (row) => (moving(row) ? `${row.delta > 0 ? "▲" : "▼"} ${signedGib(row.delta)}` : "·"),
-          color: (row) => (!moving(row) ? theme.muted : row.delta > 0 ? theme.warning : theme.success),
-        },
-      ],
-    });
-
-    const app = rows[list.selected];
-    if (!app || p.height < 12) return;
-    p.divider({ label: "inspect" });
-    const held = `${bytes(app.bytes)} · ${percent(share(app))} of used`;
-    if (app.group) {
-      p.text(`${app.name} · ${held}`, { fg: theme.foreground, bold: true, size: 1 });
-      p.text("Not held by any one process: the kernel and its drivers.", { fg: theme.muted, size: 1 });
-      return;
-    }
-    p.text(`${app.name} · ${app.processes} ${app.processes === 1 ? "process" : "processes"} · ${held}`, {
-      fg: theme.foreground, bold: true, size: 1,
-    });
-    // One runaway process reads differently from two dozen ordinary ones.
-    const runaway = app.processes > 1 && app.largest / Math.max(1, app.bytes) > 0.45;
-    p.text(`Largest   ${app.processes > 1 ? "one process holds" : "a single process ·"} ${bytes(app.largest)}`, {
-      fg: runaway ? theme.warning : theme.muted, size: 1,
-    });
-    p.text(moving(app)
-      ? `Trend     ${app.delta > 0 ? "growing" : "shrinking"} · ${signedGib(app.delta)} GiB in ${TREND_SPAN} s`
-      : "Trend     steady",
-      { fg: !moving(app) ? theme.muted : app.delta > 0 ? theme.warning : theme.success, size: 1 });
-  });
-}
-
-function eventsPanel(ui: Container, state: DemoState, theme: Theme, size: Size): void {
-  const events = state.memory.events;
-  ui.panel({ title: "Events", size, borderColor: theme.secondary }, (p) => {
-    if (events.length === 0) {
-      p.label("All quiet.");
-      return;
-    }
-    const log = pane(state, "memory.events", events.length, "log");
-    p.log({
-      entries: events.map((event) => ({
-        time: event.clock,
-        // New lines type themselves in.
-        message: [...event.text].slice(0, Math.max(1, Math.floor((state.memoryNow - event.born) * 40))).join(""),
-        color: event.kind === "up" ? theme.warning : event.kind === "down" ? theme.success : loadColor(theme, event.kind),
-      })),
-      fromEnd: log.offset,
-      scrollbar: true,
-      onScroll: (delta) => scrollPane(log, -delta),
-      onFocus: () => focusPane(state, "memory.events"),
+      onSelectRow: (row) => { cursor.selected = cursor.offset + row; },
     });
   });
 }
 
-/** Which app is eating the memory, and which one is growing right now. */
-export function memoryScreen(ui: Container, state: DemoState, theme: Theme): void {
-  const gap = panelGap(state);
-  const tracker = state.memory;
-  const time = state.memoryNow - LAG;
-  const used = tracker.used(time);
-  const total = tracker.total;
-  const ratio = used / Math.max(1, total);
-  const load = loadOf(ratio);
-  const color = loadColor(theme, load);
-  const rows = tracker.rows(time);
-  const top = rows[0]?.group ? undefined : rows[0];
-  // Blinks while there is something to look at.
-  const lit = load === "nominal" || Math.floor(state.memoryNow * 2) % 2 === 0;
+/** The first row on screen: as near to where it was as keeps the selection in view. */
+function windowStart(offset: number, selected: number, capacity: number, total: number): number {
+  const last = Math.max(0, total - Math.max(1, capacity));
+  const lowest = Math.max(0, selected - Math.max(1, capacity) + 1);
+  return Math.min(last, Math.max(lowest, Math.min(offset, selected)));
+}
 
-  ui.row({ size: 3, gap }, (row) => {
-    row.panel({ title: "Used" }, (p) => {
-      p.text(`${num(used / GIB)} of ${num(total / GIB, 0)} GiB`, { fg: theme.foreground, bold: true });
-    });
-    row.panel({ title: "Free" }, (p) => {
-      p.text(`${num(Math.max(0, total - used) / GIB)} GiB`, { fg: theme.accent });
-    });
-    row.panel({ title: "Load", borderColor: color }, (p) => {
-      p.text(`${lit ? "●" : "○"} ${load.toUpperCase()} ${percent(ratio)}`, { fg: color, bold: true });
-    });
-    row.panel({ title: "Top app" }, (p) => {
-      p.text(top ? `${top.name} ${percent(top.bytes / Math.max(1, used))}` : "-", { fg: theme.primary });
-    });
-  });
+/** As many columns as there is room for. The name takes whatever the rest leave. */
+function columnsFor(width: number, memory: Memory, rows: App[], theme: Theme): AppColumn[] {
+  const biggest = rows[0].kib;
+  const furthest = rows.reduce((most, app) => Math.max(most, Math.abs(app.change)), 1);
+  const color = (app: App) => appColor(theme, memory, app.name);
+  const moved = (app: App) => changeColor(theme, memory, app);
+  const columns: AppColumn[] = [
+    { key: "chip", title: "", width: 1, color, render: () => "█" },
+    { key: "name", title: "App", width: 8 },
+    { key: "processes", title: "Procs", width: 5, align: "right", color: theme.muted },
+    { key: "kib", title: "Memory", width: 8, align: "right", render: (app) => size(app.kib) },
+  ];
+  if (width >= 88) columns.push({ key: "share", title: "", width: SHARE_WIDTH, color, render: (app) => shareBar(app.kib, biggest) });
+  columns.push({ key: "change", title: `in ${span(watchedMs(memory))}`, width: 10, align: "right", color: moved, render: changeText });
+  if (width >= 58) columns.push({ key: "lean", title: " less│more ", width: 11, color: moved, render: (app) => leanBar(app, furthest) });
+  if (width >= 88) columns.push({ key: "spark", title: "Lately", width: SPARK_WIDTH, color, render: (app) => spark(app, memory.count) });
+  // Every column has a gap after it, and the scrollbar has the last cell.
+  const others = columns.reduce((sum, column) => sum + column.width + 1, 1) - columns[1].width;
+  columns[1].width = Math.max(4, width - others);
+  return columns;
+}
 
-  ui.panel({ title: "In use, by app", subtitle: bytes(total, 0), size: 5 }, (p) => {
-    p.draw((surface) => drawStack(surface, rows, total, theme));
-  });
+function shareBar(kib: number, biggest: number): string {
+  const eighths = Math.floor((kib * SHARE_WIDTH * 8) / Math.max(1, biggest));
+  return "█".repeat(Math.floor(eighths / 8)) + RIGHTWARD[eighths % 8];
+}
 
-  if (ui.width >= 110) {
-    ui.row({ size: "1fr", gap }, (row) => {
-      appsPanel(row, state, theme, rows, used, { width: "1.7fr" });
-      row.column({ width: "1fr", gap, bordered: true }, (column) => {
-        column.panel({ title: `Last ${CHART_SPAN} seconds`, size: "1fr", borderColor: color }, (p) => {
-          p.draw((surface) => drawChart(surface, tracker, time, theme));
-        });
-        eventsPanel(column, state, theme, ui.height >= 34 ? 9 : 6);
-      });
-    });
-    return;
+function changeText(app: App): string {
+  const way = heading(app);
+  if (way === 0) return "steady";
+  return `${way > 0 ? "▲" : "▼"} ${size(Math.abs(app.change))}`;
+}
+
+/** A bar that leans right for growing and left for shrinking, the furthest mover filling its side. */
+function leanBar(app: App, furthest: number): string {
+  const way = heading(app);
+  const reach = way === 0 ? 0 : Math.max(1, Math.floor((Math.abs(app.change) * LEAN_REACH) / furthest));
+  const bar = "━".repeat(reach);
+  return way < 0 ? `${bar.padStart(LEAN_REACH)}│` : `${" ".repeat(LEAN_REACH)}│${bar}`;
+}
+
+/**
+ * The lowest value worth drawing. Never above three quarters of the highest,
+ * or an app that is hardly moving would look as busy as one that is.
+ */
+function floorOf(values: number[], highest: number): number {
+  return Math.min(Math.floor((highest * 3) / 4), ...values);
+}
+
+function spark(app: App, count: number): string {
+  const sampled = sampleTrail(app.trail, count);
+  const highest = Math.max(1, ...sampled);
+  const lowest = floorOf(sampled, highest);
+  const glyphs = sampled.map((kib) => UPWARD[1 + Math.floor(((kib - lowest) * 7) / (highest - lowest))]);
+  return glyphs.join("").padStart(SPARK_WIDTH);
+}
+
+/**
+ * The last value of each run of four readings. Runs are counted from the very
+ * first reading, so a column does not change once it is drawn.
+ */
+function sampleTrail(trail: number[], count: number): number[] {
+  const out: number[] = [];
+  const last = Math.floor((count - 1) / SPARK_STRIDE);
+  for (let i = 0; i < trail.length; i++) {
+    const column = Math.floor((count - trail.length + i) / SPARK_STRIDE) - last + SPARK_WIDTH - 1;
+    if (column < 0) continue;
+    const isLast = i === trail.length - 1;
+    if (isLast || (count - trail.length + i) % SPARK_STRIDE === SPARK_STRIDE - 1) out.push(trail[i]);
   }
-  appsPanel(ui, state, theme, rows, used, { size: "1fr" });
-  if (ui.height >= 24) eventsPanel(ui, state, theme, 6);
+  return out;
+}
+
+// -------------------------------------------------------------------- picked
+
+function pickedPanel(ui: Container, state: DemoState, theme: Theme, extent: number): void {
+  const memory = state.memory;
+  const app = memory.apps.find((one) => one.name === memory.picked);
+  const color = appColor(theme, memory, memory.picked);
+  ui.panel({
+    title: app ? app.name : "No app picked",
+    titleColor: app ? color : theme.muted,
+    subtitle: app ? ["shrinking", "steady", "growing"][heading(app) + 1] : "",
+    subtitleColor: app ? changeColor(theme, memory, app) : theme.muted,
+    borderColor: theme.secondary,
+    size: extent,
+  }, (p) => {
+    if (!app) return;
+    p.keyValues(facts(memory, app, theme), { spread: true });
+    p.draw((s) => drawHills(s, app.trail, color));
+  });
+}
+
+function facts(memory: Memory, app: App, theme: Theme): { label: string; value: string; color: number }[] {
+  const rows = [
+    { label: "Memory", value: `${size(app.kib)}, ${percentOf(app.kib, memory.totalKib)}% of it all`, color: theme.foreground },
+    { label: `In ${span(watchedMs(memory))}`, value: changeText(app), color: changeColor(theme, memory, app) },
+    { label: "Range", value: `${size(app.least)} to ${size(app.most)}`, color: theme.foreground },
+    { label: "Processes", value: String(app.processes), color: theme.foreground },
+  ];
+  const twice = app.resident - app.kib;
+  if (twice >= 1024) rows.push({ label: "Shared", value: `${size(twice)}, counted once`, color: theme.muted });
+  return rows;
+}
+
+/** An app's own history, one column to a reading, newest on the right. */
+function drawHills(s: Surface, trail: number[], color: number): void {
+  if (s.height < 1 || s.width < 1) return;
+  const values = trail.slice(-s.width);
+  const highest = Math.max(1, ...values);
+  const lowest = floorOf(values, highest);
+  values.forEach((kib, i) => {
+    const eighths = 1 + Math.floor(((kib - lowest) * (s.height * 8 - 1)) / (highest - lowest));
+    drawHill(s, s.width - values.length + i, eighths, color);
+  });
+}
+
+function drawHill(s: Surface, x: number, eighths: number, color: number): void {
+  for (let up = 0; up * 8 < eighths; up++) {
+    s.char(x, s.height - 1 - up, UPWARD[Math.min(8, eighths - up * 8)], { fg: color });
+  }
+}
+
+// ----------------------------------------------------------------------- log
+
+function logPanel(ui: Container, state: DemoState, theme: Theme, width?: number): void {
+  const log = state.memory.log;
+  ui.panel({
+    title: "Noticed",
+    subtitle: log.length ? String(log.length) : "",
+    borderColor: theme.warning,
+    size: width ?? "1fr",
+  }, (p) => {
+    const cursor = pane(state, "memory.log", log.length, "log");
+    if (log.length === 0) {
+      p.label("Nothing worth a mention yet.");
+      return;
+    }
+    p.draw((s) => {
+      p.ctx.hit({
+        rect: s.hitRect(),
+        onScroll: (delta) => { cursor.offset = Math.max(0, Math.min(log.length - 1, cursor.offset - delta)); },
+        onClick: () => focusPane(state, "memory.log"),
+      });
+      drawLog(s, log, cursor.offset, theme);
+    });
+  });
+}
+
+/** Newest at the bottom, the way a log reads, scrolled back by `back` lines. */
+function drawLog(s: Surface, log: LogLine[], back: number, theme: Theme): void {
+  const start = Math.max(0, log.length - s.height - back);
+  log.slice(start, start + s.height).forEach((line, y) => {
+    const [glyph, color] = logStyle(line.kind, theme);
+    const x = s.text(0, y, `${timeOfDay(line.at, line.zone)} `, { fg: theme.muted });
+    s.text(x, y, `${glyph} ${line.text}`, { fg: color });
+  });
+}
+
+function logStyle(kind: LogLine["kind"], theme: Theme): [string, number] {
+  switch (kind) {
+    case "up": return ["▲", theme.warning];
+    case "down": return ["▼", theme.success];
+    case "gone": return ["×", theme.accent];
+    case "tight": return ["!", theme.warning];
+    case "full": return ["!", theme.danger];
+    default: return ["✓", theme.success];
+  }
 }

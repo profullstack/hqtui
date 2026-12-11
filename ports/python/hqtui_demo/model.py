@@ -7,7 +7,8 @@ import math
 from dataclasses import dataclass, field
 from importlib.resources import files
 
-from .memory import Tracker
+from .memory import Memory, observe
+from .memory_story import PRELUDE, story_memory, story_reading
 
 SCREENS = ("dashboard", "traffic", "sessions", "network", "services",
            "components", "graphics", "themes", "input", "stress", "memory")
@@ -160,11 +161,26 @@ class State:
     output_bytes: int = 0
     slider: float = .7
     clock: str = "12:00:00"
-    # Memory screen: what it has seen, and the time it is drawing.
-    memory: Tracker = field(default_factory=Tracker)
-    memory_now: float = 0
-    # The app its cursor is on, which outlives the row number.
-    memory_cursor: dict = field(default_factory=lambda: {"name": "", "index": 0, "order": []})
+    # Everything the memory screen has seen, and how far its story has got.
+    memory: Memory = field(default_factory=Memory)
+    story_step: int = 0
+
+    def __post_init__(self) -> None:
+        self.restart_story()
+
+    @property
+    def simulated(self) -> bool:
+        return self.source.startswith("simulated")
+
+    def restart_story(self, steps: int = PRELUDE) -> None:
+        """Start the memory screen's story over. A real machine has no story."""
+        if self.simulated:
+            self.story_step = steps
+            self.memory = story_memory(steps)
+
+    def play_story(self) -> None:
+        observe(self.memory, story_reading(self.story_step))
+        self.story_step += 1
 
     def pane(self, name: str, total: int) -> Pane:
         pane = self.panes.setdefault(name, Pane())
@@ -238,8 +254,7 @@ class State:
         elif key == "f6": self.sort = ("cpu", "mem", "pid", "name")[(("cpu", "mem", "pid", "name").index(self.sort) + 1) % 4]
         elif key == "ctrl+k": self.palette = True; self.palette_query = ""; self.palette_index = 0
         elif key == "m": self.screen = "memory"
-        # Replay the script from the top; the app notices the empty tracker.
-        elif key == "r" and self.screen == "memory" and self.source == "simulated": self.memory = Tracker()
+        elif key == "r" and self.screen == "memory": self.restart_story()
         elif key == "space": self.paused = not self.paused
         elif key == "enter": self.modal = True
         elif key == "tab": self.screen = SCREENS[(SCREENS.index(self.screen) + 1) % len(SCREENS)]

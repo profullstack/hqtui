@@ -42,11 +42,19 @@ int main() {
     check(hqb_demo_frame(s, "{", "text") == nullptr);
     check(hqb_demo_frame(s, R"({"screen":"missing"})", "text") == nullptr);
     check(hqb_demo_frame(s, "memory", "text") != nullptr);
+    check(std::string(hqb_demo_frame(s, "memory", "text")).find("an invented") !=
+          std::string::npos);
     std::string traced = hqb_demo_frame(
         s,
-        R"({"screen":"memory","now":2,"trace":[{"time":0,"clock":"","total":100,"used":50,"apps":[{"name":"traced-app","bytes":40,"processes":1,"largest":40}]}]})",
+        R"({"screen":"memory","source":"linux /proc","trace":[{"at":1000,"zone":0,"totalKib":8388608,"usedKib":4194304,"apps":[{"name":"soup-kettle","kib":1048576,"processes":2,"resident":1048576}]}]})",
         "text");
-    check(traced.find("traced-app") != traced.npos);
+    check(traced.find("soup-kettle is the biggest at 1.0 GiB") != traced.npos);
+    check(traced.find("invented") == traced.npos);
+    // Numbers no machine would report, which must not overflow.
+    check(hqb_demo_frame(
+              s,
+              R"({"screen":"memory","logBack":1e300,"readings":1e300,"trace":[{"at":1e300,"zone":-1e300,"totalKib":1e300,"usedKib":1e300,"apps":[{"name":"","kib":1e300,"processes":1e300,"resident":-1}]},{"at":0,"totalKib":1,"usedKib":-5,"apps":[{"kib":0}]},{"apps":7},8]})",
+              "text") != nullptr);
     auto kit = [](const char *name, const char *json) -> std::string {
       const char *out = hqb_kit(name, json, strlen(json));
       return out ? out : "error";

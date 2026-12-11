@@ -1,437 +1,596 @@
 package demo
 
+// What the memory screen knows: readings go in, rows, sentences and log lines
+// come out. Native counterpart of apps/demo/src/memory/model.ts. There is no
+// clock and no randomness in here, and every quantity is a whole number of KiB
+// or milliseconds, so one recorded trace gives the same answers as it does
+// there.
+
 import (
 	"fmt"
-	"maps"
-	"math"
 	"slices"
-	"strconv"
 	"strings"
 )
 
-// Which app is eating the memory, and which is growing right now. Native
-// counterpart of apps/demo/src/memory.ts.
-//
-// The features come from `ram` by Cesar Ferreira (MIT),
-// https://github.com/cesarferreira/ram. This file is the model alone, with no
-// drawing and no clock of its own: every time is passed in, so a recorded trace
-// renders the same frame in every language the demo is ported to.
+// appReading is one app at one moment: every process of one program, added up.
+type appReading struct {
+	Name string `json:"name"`
+	// KiB is the memory it holds, with pages its processes share counted once
+	// where the platform can tell.
+	KiB       int64 `json:"kib"`
+	Processes int   `json:"processes"`
+	// Resident is what its processes report one by one, shared pages counted
+	// every time.
+	Resident int64 `json:"resident"`
+}
+
+// reading is the machine at one moment.
+type reading struct {
+	// At is milliseconds since the epoch; Zone is minutes east of UTC.
+	At       int64        `json:"at"`
+	Zone     int64        `json:"zone"`
+	TotalKiB int64        `json:"totalKib"`
+	UsedKiB  int64        `json:"usedKib"`
+	Apps     []appReading `json:"apps"`
+}
+
+type logKind string
 
 const (
-	gib        = float64(1 << 30)
-	memoryHigh = .85
-	memoryCrit = .95
-	// trendSpan is how many seconds the delta column and sparklines look back.
-	trendSpan = 4
-	// chartSpan is how many seconds the chart reaches back.
-	chartSpan = 20
-	// hotGrowth over trendSpan counts as an event.
-	hotGrowth = .5 * gib
-	// memoryLag is how far behind the newest sample the screen is drawn, so
-	// there is always a sample on both sides to interpolate between: the bars
-	// glide instead of stepping once a second, with no animation state to keep.
-	memoryLag       = 1
-	memoryKeep      = 30
-	maxMemoryEvents = 100
-	systemGroup     = "system"
+	logUp    logKind = "up"
+	logDown  logKind = "down"
+	logGone  logKind = "gone"
+	logTight logKind = "tight"
+	logFull  logKind = "full"
+	logCalm  logKind = "calm"
 )
 
-// appMemory is every process of one app, added up.
-type appMemory struct {
-	Name      string
-	Bytes     float64
-	Processes int
-	// Largest is what its largest single process holds.
-	Largest float64
+type logLine struct {
+	at, zone int64
+	kind     logKind
+	text     string
 }
 
-type memorySnapshot struct {
-	Total, Used float64
-	Apps        []appMemory
+// swing is one app moving a lot in one direction, which is one line in the log
+// however long it lasts.
+type swing struct {
+	direction    int64
+	from, fromAt int64
+	best         int64
+	// The size at which it last made real progress, and when.
+	mark, markAt int64
+	line         *logLine
 }
 
-type memoryEvent struct {
-	// born is tracker time, for the typing-in effect.
-	born float64
-	// kind is "up", "down" or a load.
-	clock, kind, text string
+type memoryApp struct {
+	name          string
+	kib, resident int64
+	processes     int
+	// Recent sizes, oldest first. The last one belongs to the newest reading.
+	trail []int64
+	// It was not there when watching began, so all of it is growth.
+	opened bool
+	// The extremes since it last settled, which a swing is measured from.
+	low, lowAt, high, highAt int64
+	// The extremes since it was first seen.
+	most, least int64
+	// Change over the last minute, or since it was first seen.
+	change int64
+	swing  *swing
 }
 
-func loadOf(ratio float64) string {
-	if ratio >= memoryCrit {
-		return "crit"
-	}
-	if ratio >= memoryHigh {
-		return "high"
-	}
-	return "nominal"
+// stratum is one column of the history picture.
+type stratum struct {
+	used, total int64
+	// The size of the app in each color slot, zero for an empty slot.
+	bands []int64
+	// Whose colors they were then. A color can pass to another app later.
+	owners []string
 }
 
-// toFixed rounds exact ties away from zero, as JavaScript does. Go rounds them
-// to even.
-func toFixed(v float64, digits int) string {
-	exact := strconv.FormatFloat(v, 'f', digits+30, 64)
-	if strings.HasSuffix(exact, "5"+strings.Repeat("0", 29)) {
-		v = math.Nextafter(v, math.Copysign(math.Inf(1), v))
-	}
-	return strconv.FormatFloat(v, 'f', digits, 64)
+type memoryModel struct {
+	zone, total, used int64
+	// When each recent reading was taken, oldest first.
+	times []int64
+	// How many readings there have been in all.
+	count int
+	// Biggest first.
+	apps   []*memoryApp
+	strata []stratum
+	// Which app owns each color, "" for none.
+	slots []string
+	// 0 roomy, 1 filling up, 2 tight, 3 nearly full.
+	level int
+	log   []*logLine
+	// The app the user chose, by name, so it survives reordering.
+	picked string
+	// The names on screen and the row that was lit, as of the last frame.
+	listed []string
+	lit    int
 }
 
-func signedGib(v float64) string {
-	sign := "+"
-	if v < 0 {
-		sign = "-"
-	}
-	return sign + toFixed(math.Abs(v)/gib, 1)
+const (
+	// How far back "growing" looks.
+	memoryWindowMs = 60_000
+	// Filling up further off than this is not worth a worry yet.
+	memorySoonMs = 900_000
+	// A swing is over once it has gone this long without getting anywhere.
+	memoryQuietMs = 20_000
+	// Readings kept, which is also the widest the history picture gets.
+	memoryKept    = 240
+	memoryLogKept = 200
+	memorySlots   = 6
+	// An app keeps its color until it falls out of the biggest eight...
+	memorySlotKeepers = 8
+	// ...or one of the biggest five needs it.
+	memorySlotTakers = 5
+	// A level is only left this far below where it began, so it cannot flicker.
+	memorySlack = 30
+)
+
+// Per mille of the machine at which it fills up, gets tight, and is nearly full.
+var memoryLevels = [3]int64{700, 850, 940}
+var memoryLevelWords = [4]string{"roomy", "filling up", "tight", "nearly full"}
+
+func newMemoryModel() *memoryModel {
+	return &memoryModel{slots: make([]string, memorySlots)}
 }
 
-func movedText(name string, delta float64) string {
-	arrow := "▼"
-	if delta > 0 {
-		arrow = "▲"
+// observe puts one reading in. The same reading twice, or an empty one, changes
+// nothing.
+func (m *memoryModel) observe(r reading) {
+	if r.TotalKiB <= 0 || len(r.Apps) == 0 {
+		return
 	}
-	return fmt.Sprintf("%s %s %s GiB", arrow, name, signedGib(delta))
+	if m.count > 0 && r.At == m.newest() {
+		return
+	}
+	m.zone, m.total, m.used = r.Zone, r.TotalKiB, r.UsedKiB
+	m.count++
+	m.times = keep(m.times, r.At, memoryKept)
+	m.observeApps(r)
+	m.assignSlots()
+	m.strata = keep(m.strata, m.stratum(), memoryKept)
+	m.observeLevel()
 }
 
-// processName is the file name of argv[0].
-func processName(command string) string {
-	fields := strings.Fields(command)
-	if len(fields) == 0 {
-		return "-"
+// observeReading is for the collector's, which has none until it has read the
+// processes.
+func (s *state) observeReading(r *reading) {
+	if r != nil {
+		s.memory.observe(*r)
 	}
-	// Kernel threads are already bracketed names, not paths.
-	if strings.HasPrefix(fields[0], "[") {
-		return fields[0]
-	}
-	if base := fields[0][strings.LastIndex(fields[0], "/")+1:]; base != "" {
-		return base
-	}
-	return fields[0]
 }
 
-// bestName takes the accounting name only when it extends the one from argv[0]:
-// the first is truncated and the second splits at its first space.
-func bestName(accounting, fromArgs string) string {
-	if accounting != "" && (fromArgs == "" || fromArgs == "-" || len(accounting) > len(fromArgs) && strings.HasPrefix(accounting, fromArgs)) {
-		return accounting
+func keep[T any](list []T, item T, limit int) []T {
+	list = append(list, item)
+	if len(list) > limit {
+		list = list[1:]
 	}
-	return fromArgs
+	return list
 }
 
-// bundleName is the outermost `.app` bundle the executable sits in. A bundle
-// named in a later argument is a file being opened, not the app doing the
-// opening.
-func bundleName(command string) string {
-	if !strings.HasPrefix(command, "/") {
-		return ""
+func (m *memoryModel) newest() int64 { return m.times[len(m.times)-1] }
+
+// bigStep is how much change counts as "a lot" here: a fortieth of the machine,
+// within reason.
+func (m *memoryModel) bigStep() int64 { return max(65_536, min(1_048_576, m.total/40)) }
+
+func (m *memoryModel) observeApps(r reading) {
+	before := map[string]*memoryApp{}
+	for _, app := range m.apps {
+		before[app.name] = app
 	}
-	for start := 1; ; {
-		length := strings.Index(command[start:], "/")
-		path := command[1:start]
-		if length < 0 || strings.Contains(path, " -") || strings.Contains(path, " /") {
-			return ""
+	now := make([]*memoryApp, 0, len(r.Apps))
+	for _, entry := range r.Apps {
+		app := before[entry.Name]
+		if app == nil {
+			app = newMemoryApp(entry, r.At, m.count > 1)
 		}
-		end := start + length
-		if name, ok := strings.CutSuffix(command[start:end], ".app"); ok && name != "" && strings.HasPrefix(command[end:], "/Contents/") {
-			return name
+		delete(before, entry.Name)
+		m.updateApp(app, entry, r.At)
+		now = append(now, app)
+	}
+	// Whatever is left was there last time and is not now.
+	for _, app := range m.apps {
+		if before[app.name] != nil && app.kib >= m.bigStep() {
+			m.say(logGone, app.name+" quit holding "+sizeText(app.kib))
 		}
-		start = end + 1
+	}
+	// Biggest first; a tie goes by name. Go compares strings a byte at a time,
+	// which for UTF-8 is the reference's code point order.
+	slices.SortStableFunc(now, func(a, b *memoryApp) int {
+		if a.kib != b.kib {
+			if a.kib > b.kib {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	m.apps = now
+}
+
+func newMemoryApp(entry appReading, at int64, opened bool) *memoryApp {
+	start := entry.KiB
+	if opened {
+		start = 0
+	}
+	return &memoryApp{name: entry.Name, opened: opened, low: start, lowAt: at, high: start, highAt: at, most: entry.KiB, least: entry.KiB}
+}
+
+func (m *memoryModel) updateApp(app *memoryApp, entry appReading, at int64) {
+	app.kib, app.processes, app.resident = entry.KiB, entry.Processes, entry.Resident
+	app.most = max(app.most, app.kib)
+	app.least = min(app.least, app.kib)
+	app.trail = keep(app.trail, app.kib, memoryKept)
+	app.change = m.changeOf(app)
+	m.followSwing(app, at)
+}
+
+// changeOf is the size now, less the size a minute ago, or less the oldest size
+// known.
+func (m *memoryModel) changeOf(app *memoryApp) int64 {
+	if base := m.minuteAgo(len(app.trail)); base >= 0 {
+		return app.kib - app.trail[base]
+	}
+	if app.opened {
+		return app.kib
+	}
+	return app.kib - app.trail[0]
+}
+
+// minuteAgo is the index, in a list of length recent values, of the one a minute
+// old, or -1 when none is.
+func (m *memoryModel) minuteAgo(length int) int {
+	shift := len(m.times) - length
+	for i := length - 1; i >= 0; i-- {
+		if m.newest()-m.times[i+shift] >= memoryWindowMs {
+			return i
+		}
+	}
+	return -1
+}
+
+// lately is "the last minute", or however much of one there has been.
+func (m *memoryModel) lately() string {
+	if watched := m.watchedMs(); watched < memoryWindowMs {
+		return "the last " + spanText(watched)
+	}
+	return "the last minute"
+}
+
+// ---------------------------------------------------------------- happenings
+
+func (m *memoryModel) say(kind logKind, text string) *logLine {
+	line := &logLine{at: m.newest(), zone: m.zone, kind: kind, text: text}
+	m.log = keep(m.log, line, memoryLogKept)
+	return line
+}
+
+func (m *memoryModel) followSwing(app *memoryApp, at int64) {
+	if app.swing != nil {
+		m.continueSwing(app, at)
+	}
+	if app.swing != nil {
+		return
+	}
+	if app.kib < app.low {
+		app.low, app.lowAt = app.kib, at
+	}
+	if app.kib > app.high {
+		app.high, app.highAt = app.kib, at
+	}
+	step := m.bigStep()
+	if app.kib-app.low >= step {
+		m.startSwing(app, 1, app.low, app.lowAt, at)
+	} else if app.high-app.kib >= step {
+		m.startSwing(app, -1, app.high, app.highAt, at)
 	}
 }
 
-// appName is the app a process belongs to. On macOS that is its bundle, so
-// Chrome's helpers count as Chrome; elsewhere it is the name the process table
-// already shows.
-func appName(name, command string) string {
-	app := bundleName(command)
-	if app == "" {
-		app = name
+func (m *memoryModel) startSwing(app *memoryApp, direction, from, fromAt, at int64) {
+	kind := logUp
+	if direction < 0 {
+		kind = logDown
 	}
-	// Login shells ("-zsh"), titles ("nginx: worker"), and names the kernel cut
-	// short mid-title ("next-server (v1") or a runtime added to ("node-MainThread").
-	app = strings.TrimSuffix(strings.TrimPrefix(app, "-"), ":")
-	app, _, _ = strings.Cut(app, " (")
-	app = strings.TrimSuffix(app, "-MainThread")
-	for _, v := range []string{app, name} {
-		if v != "" {
-			return v
-		}
-	}
-	return "-"
+	app.swing = &swing{direction: direction, from: from, fromAt: fromAt, best: app.kib, mark: app.kib, markAt: at, line: m.say(kind, "")}
+	app.swing.line.text = app.swing.text(app.name, at)
 }
 
-// processMemory is one process, as a collector reads it. shared is how much of
-// rss it shares with other processes, where that is known.
-type processMemory struct {
-	name, command string
-	rss, shared   float64
+func (m *memoryModel) continueSwing(app *memoryApp, at int64) {
+	w := app.swing
+	step := m.bigStep()
+	ahead := (app.kib - w.best) * w.direction
+	if ahead > 0 {
+		w.best = app.kib
+		w.line.text = w.text(app.name, at)
+	}
+	if (app.kib-w.mark)*w.direction >= step/8 {
+		w.mark, w.markAt = app.kib, at
+	}
+	// Turning round starts again from the far end; running out of steam, from
+	// here.
+	if -ahead >= step {
+		app.settle(w.best, at)
+	} else if at-w.markAt >= memoryQuietMs {
+		app.settle(app.kib, at)
+	}
 }
 
-func bySize(a, b appMemory) int {
-	if a.Bytes != b.Bytes {
-		if a.Bytes > b.Bytes {
-			return -1
+func (a *memoryApp) settle(from, at int64) {
+	a.swing = nil
+	a.low, a.high = from, from
+	a.lowAt, a.highAt = at, at
+}
+
+func (w *swing) text(name string, at int64) string {
+	now := sizeText(w.best)
+	if w.from == 0 {
+		return name + " opened, now " + now
+	}
+	verb := "grew"
+	if w.direction < 0 {
+		verb = "gave back"
+	}
+	return fmt.Sprintf("%s %s %s in %s, now %s", name, verb, sizeText(magnitude(w.best-w.from)), spanText(at-w.fromAt), now)
+}
+
+func magnitude(v int64) int64 { return max(v, -v) }
+
+// reached is the level the machine is at, give or take the slack.
+func (m *memoryModel) reached(slack int64) int {
+	mille := m.used * 1000 / m.total
+	level := 0
+	for _, start := range memoryLevels {
+		if mille >= start-slack {
+			level++
 		}
+	}
+	return level
+}
+
+func (m *memoryModel) observeLevel() {
+	was := m.level
+	now := max(m.reached(0), min(was, m.reached(memorySlack)))
+	m.level = now
+	used := fmt.Sprintf("%d%% used", m.usedPercent())
+	switch {
+	case now > was && now >= 2:
+		kind := logTight
+		if now == 3 {
+			kind = logFull
+		}
+		m.say(kind, "Memory is "+memoryLevelWords[now]+", "+used)
+	case now < was && now == 2:
+		m.say(logTight, "Memory is easing, "+used)
+	case now < 2 && was >= 2:
+		m.say(logCalm, "Memory has recovered, "+used)
+	}
+}
+
+// -------------------------------------------------------------------- colors
+
+func (m *memoryModel) assignSlots() {
+	keepers := []string{}
+	for _, app := range m.apps[:min(len(m.apps), memorySlotKeepers)] {
+		keepers = append(keepers, app.name)
+	}
+	// A new slice every time, because each stratum holds on to the one it saw.
+	slots := make([]string, memorySlots)
+	for i, name := range m.slots {
+		if slices.Contains(keepers, name) {
+			slots[i] = name
+		}
+	}
+	for rank, name := range keepers[:min(len(keepers), memorySlots)] {
+		if slices.Contains(slots, name) {
+			continue
+		}
+		slot := slices.Index(slots, "")
+		if slot < 0 && rank < memorySlotTakers {
+			slot = smallestOwner(slots, keepers)
+		}
+		if slot >= 0 {
+			slots[slot] = name
+		}
+	}
+	m.slots = slots
+}
+
+// smallestOwner is the slot whose owner comes last in the list.
+func smallestOwner(slots, ranked []string) int {
+	found := 0
+	for i, name := range slots {
+		if slices.Index(ranked, name) > slices.Index(ranked, slots[found]) {
+			found = i
+		}
+	}
+	return found
+}
+
+func (m *memoryModel) stratum() stratum {
+	bands := make([]int64, memorySlots)
+	for _, app := range m.apps {
+		if slot := slices.Index(m.slots, app.name); slot >= 0 {
+			bands[slot] = app.kib
+		}
+	}
+	return stratum{used: m.used, total: m.total, bands: bands, owners: m.slots}
+}
+
+// ------------------------------------------------------------- what to show
+
+// matching is the apps whose name contains the filter, biggest first.
+func (m *memoryModel) matching(filter string) []*memoryApp {
+	wanted := strings.ToLower(filter)
+	out := []*memoryApp{}
+	for _, app := range m.apps {
+		if strings.Contains(strings.ToLower(app.name), wanted) {
+			out = append(out, app)
+		}
+	}
+	return out
+}
+
+func (m *memoryModel) find(name string) *memoryApp {
+	for _, app := range m.apps {
+		if app.name == name {
+			return app
+		}
+	}
+	return nil
+}
+
+// heading is 1 growing, -1 shrinking, 0 steady: small wobbles are not news.
+func (a *memoryApp) heading() int {
+	floor := max(16_384, min(131_072, a.kib/20))
+	if a.change >= floor {
 		return 1
 	}
-	return strings.Compare(a.Name, b.Name)
-}
-
-// groupApps adds processes up into apps. Kernel threads hold nothing and are
-// left out.
-//
-// What an app's processes share is counted once, not once each. Resident size
-// alone has every postgres backend holding all of shared_buffers, and 500 of
-// them holding several times the memory in the machine.
-func groupApps(processes []processMemory) []appMemory {
-	apps := map[string]*appMemory{}
-	sharedBy := map[string]float64{}
-	for _, p := range processes {
-		if !(p.rss > 0) {
-			continue
-		}
-		key := appName(p.name, p.command)
-		app := apps[key]
-		if app == nil {
-			app = &appMemory{Name: key}
-			apps[key] = app
-		}
-		app.Bytes += math.Max(0, p.rss-p.shared)
-		app.Processes++
-		app.Largest = math.Max(app.Largest, p.rss)
-		sharedBy[key] = math.Max(sharedBy[key], math.Min(p.shared, p.rss))
+	if a.change <= -floor {
+		return -1
 	}
-	out := make([]appMemory, 0, len(apps))
-	for key, app := range apps {
-		app.Bytes += sharedBy[key]
-		out = append(out, *app)
-	}
-	slices.SortFunc(out, bySize)
-	return out
+	return 0
 }
 
-type memorySample struct {
-	time, used float64
-	apps       map[string]appMemory
-}
-
-// appRow is one line of the list, as it stood at some moment.
-type appRow struct {
-	appMemory
-	// delta is how much it grew (or shrank) over the last trendSpan seconds.
-	delta float64
-	// color is the order first seen in, so an app keeps its color when its rank
-	// changes.
-	color int
-	// group is "system": memory in use that no process accounts for.
-	group bool
-}
-
-// memoryMove is an app in the middle of a move, with the largest amount seen.
-type memoryMove struct {
-	event  *memoryEvent
-	amount float64
-}
-
-type memoryTracker struct {
-	total   float64
-	events  []*memoryEvent
-	samples []memorySample
-	colors  map[string]int
-	moves   map[string]*memoryMove
-	load    string
-}
-
-func newMemoryTracker() *memoryTracker {
-	return &memoryTracker{colors: map[string]int{}, moves: map[string]*memoryMove{}}
-}
-
-// record takes a reading at time seconds. clock is what the event log shows.
-func (t *memoryTracker) record(time float64, snapshot memorySnapshot, clock string) {
-	t.total = snapshot.Total
-	apps := map[string]appMemory{}
-	held := 0.
-	sorted := slices.Clone(snapshot.Apps)
-	slices.SortFunc(sorted, bySize)
-	for _, app := range sorted {
-		apps[app.Name] = app
-		held += app.Bytes
-		if _, ok := t.colors[app.Name]; !ok {
-			t.colors[app.Name] = len(t.colors)
-		}
-	}
-	// Shared pages count once per process in RSS, so apps can add up to more
-	// than is in use; then nothing is left over for the system row.
-	apps[systemGroup] = appMemory{Name: systemGroup, Bytes: math.Max(0, snapshot.Used-held)}
-	t.samples = append(t.samples, memorySample{time, snapshot.Used, apps})
-	for len(t.samples) > 2 && t.samples[1].time < time-memoryKeep {
-		t.samples = t.samples[1:]
-	}
-	t.watch(time, clock)
-}
-
-func (t *memoryTracker) at(time float64, read func(memorySample) float64) float64 {
-	s := t.samples
-	if len(s) == 0 {
+// watchedMs is how long the change column covers: a minute, or less at the
+// start.
+func (m *memoryModel) watchedMs() int64 {
+	if len(m.times) == 0 {
 		return 0
 	}
-	for i := len(s) - 1; i >= 0; i-- {
-		if s[i].time > time {
-			continue
-		}
-		from := read(s[i])
-		if i == len(s)-1 {
-			return from
-		}
-		next := s[i+1]
-		// The conversion forbids fused multiply-add, which would round
-		// differently on arm64.
-		return from + float64((read(next)-from)*((time-s[i].time)/math.Max(.001, next.time-s[i].time)))
-	}
-	return read(s[0])
-}
-func (t *memoryTracker) used(time float64) float64 {
-	return t.at(time, func(s memorySample) float64 { return s.used })
-}
-func (t *memoryTracker) bytes(name string, time float64) float64 {
-	return t.at(time, func(s memorySample) float64 { return s.apps[name].Bytes })
-}
-func (t *memoryTracker) delta(name string, time float64) float64 {
-	return t.bytes(name, time) - t.bytes(name, time-trendSpan)
+	return min(memoryWindowMs, max(0, m.newest()-m.times[0]))
 }
 
-// rows is every app, largest first, then "system".
-func (t *memoryTracker) rows(time float64) []appRow {
-	if len(t.samples) == 0 {
-		return nil
+// followPick works out which row is lit. If the arrows or a click moved the
+// cursor since the last frame, it moved over the list as it was then, so that is
+// the list that says which app was meant. Otherwise the cursor follows the app.
+func (m *memoryModel) followPick(rows []*memoryApp, cursor int) int {
+	if cursor != m.lit && cursor >= 0 && cursor < len(m.listed) {
+		m.picked = m.listed[cursor]
 	}
-	rows := []appRow{}
-	for name, app := range t.samples[len(t.samples)-1].apps {
-		app.Bytes = t.bytes(name, time)
-		app.Largest = t.at(time, func(s memorySample) float64 { return s.apps[name].Largest })
-		rows = append(rows, appRow{app, t.delta(name, time), t.colors[name], name == systemGroup})
-	}
-	slices.SortFunc(rows, func(a, b appRow) int {
-		if a.group != b.group {
-			if a.group {
-				return 1
-			}
-			return -1
-		}
-		return bySize(a.appMemory, b.appMemory)
-	})
-	return rows
-}
-
-// watch logs an app once per move past hotGrowth, and every change of load.
-func (t *memoryTracker) watch(time float64, clock string) {
-	last := t.samples[len(t.samples)-1]
-	// An app that has just quit is not in the newest sample, and quitting is
-	// the biggest drop there is, so the samples still in view count too.
-	names := []string{}
-	for _, s := range t.samples {
-		if s.time >= time-trendSpan {
-			for name := range s.apps {
-				if name != systemGroup {
-					names = append(names, name)
-				}
-			}
+	row := slices.IndexFunc(rows, func(app *memoryApp) bool { return app.name == m.picked })
+	if row < 0 {
+		row = max(0, min(m.lit, len(rows)-1))
+		// Filtered out is not forgotten; only an app that has quit loses its
+		// place.
+		if m.find(m.picked) == nil && row < len(rows) {
+			m.picked = rows[row].name
 		}
 	}
-	slices.Sort(names)
-	for _, name := range slices.Compact(names) {
-		delta := t.delta(name, time)
-		move := t.moves[name]
-		if move == nil {
-			if math.Abs(delta) <= hotGrowth {
-				continue
-			}
-			kind := "down"
-			if delta > 0 {
-				kind = "up"
-			}
-			event := &memoryEvent{time, clock, kind, movedText(name, delta)}
-			t.moves[name] = &memoryMove{event, delta}
-			t.push(event)
-		} else if delta*move.amount > 0 && math.Abs(delta) > math.Abs(move.amount) {
-			move.amount = delta
-			move.event.text = movedText(name, delta)
+	m.listed = make([]string, len(rows))
+	for i, app := range rows {
+		m.listed[i] = app.name
+	}
+	m.lit = row
+	return row
+}
+
+// mover is the app moving the most in one direction, if any is.
+func (m *memoryModel) mover(direction int) *memoryApp {
+	var found *memoryApp
+	for _, app := range m.apps {
+		if app.heading() == direction && (found == nil || magnitude(app.change) > magnitude(found.change)) {
+			found = app
 		}
 	}
-	// Every move, not just the apps above: one that quit drops out of the
-	// samples in view and would otherwise stay "moving" forever.
-	maps.DeleteFunc(t.moves, func(name string, _ *memoryMove) bool {
-		return math.Abs(t.delta(name, time)) < hotGrowth*.4
-	})
-	load := loadOf(last.used / math.Max(1, t.total))
-	if t.load != "" && load != t.load {
-		t.push(&memoryEvent{time, clock, load, fmt.Sprintf("● load %s → %s", t.load, load)})
+	return found
+}
+
+// headline answers "which app is using my memory, and is it growing?" in a
+// sentence. The mood is 1 for worrying, -1 for good news and 0 for neither.
+func (m *memoryModel) headline() (text string, mood int) {
+	if len(m.apps) == 0 {
+		return "Waiting for the first reading.", 0
 	}
-	t.load = load
-}
-func (t *memoryTracker) push(event *memoryEvent) {
-	t.events = append(t.events, event)
-	if len(t.events) > maxMemoryEvents {
-		t.events = t.events[1:]
-	}
-}
-
-// memorySpike is growth of gib starting at `at` and taking `seconds`.
-type memorySpike struct{ at, seconds, gib float64 }
-
-var memoryScript = []struct {
-	name          string
-	base, largest float64
-	processes     int
-	spikes        []memorySpike
-}{
-	{"chrome", 3.4, .7, 24, []memorySpike{{5, 1.4, 2.3}, {26, 1.1, -2.3}}},
-	{"docker", 2, 1.4, 9, nil},
-	{"code", 1.9, .7, 17, nil},
-	{"postgres", 1.4, .5, 12, nil},
-	{"rust-analyzer", .9, .9, 1, nil},
-	{"slack", .7, .3, 6, nil},
-	{"figma", .6, .4, 5, nil},
-	{"claude", .6, .3, 7, nil},
-	{"node", .5, .2, 4, []memorySpike{{16, 2.2, .9}, {34, 1.6, -.9}}},
-	{"redis-server", .4, .4, 1, nil},
-	{"spotify", .3, .2, 4, nil},
-}
-
-// Every spike has been undone by the end, so the script can start over unseen.
-const scenarioSeconds = 45
-
-func easeInOut(p float64) float64 {
-	if p < .5 {
-		return 4 * p * p * p
-	}
-	return 1 - math.Pow(-2*p+2, 3)/2
-}
-
-// memoryScenario is a scripted 18 GiB machine: chrome balloons at 5 s and the
-// load goes high, node follows at 16 s and it goes crit, then both give it back.
-func memoryScenario(seconds float64) memorySnapshot {
-	t := math.Mod(seconds, scenarioSeconds)
-	out := memorySnapshot{Total: 18 * gib, Used: 1.5 * gib}
-	for i, app := range memoryScript {
-		grown := 0.
-		for _, spike := range app.spikes {
-			grown += spike.gib * easeInOut(math.Max(0, math.Min(1, (t-spike.at)/spike.seconds)))
+	top := m.apps[0]
+	if grower := m.mover(1); grower != nil {
+		lead := "is growing"
+		if grower == top {
+			lead = "is the biggest and still growing"
 		}
-		wobble := app.base * .008 * math.Sin(seconds*1.3+float64(i)*1.37)
-		held := math.Floor((app.base+grown+wobble)*gib + .5)
-		out.Apps = append(out.Apps, appMemory{app.name, held, app.processes, math.Floor((app.largest+grown)*gib + .5)})
-		out.Used += held
+		return fmt.Sprintf("%s %s: up %s in %s.", grower.name, lead, sizeText(grower.change), m.lately()), 1
 	}
-	return out
+	biggest := fmt.Sprintf("%s is the biggest at %s.", top.name, sizeText(top.kib))
+	if shrinker := m.mover(-1); shrinker != nil {
+		return fmt.Sprintf("%s %s gave back %s in %s.", biggest, shrinker.name, sizeText(-shrinker.change), m.lately()), -1
+	}
+	return biggest + " Nothing is growing.", 0
 }
 
-// scenarioTracker is a tracker already `seconds` into the script, for stills.
-func scenarioTracker(seconds, step float64) *memoryTracker {
-	tracker := newMemoryTracker()
-	for i := 0; float64(i)*step <= seconds; i++ {
-		t := float64(i) * step
-		tracker.record(t, memoryScenario(t), fmt.Sprintf("12:00:%02d", int(t)%60))
+// outlook is when the machine would fill if it carried on like this, or "" if it
+// would not soon.
+func (m *memoryModel) outlook() string {
+	base := m.minuteAgo(len(m.strata))
+	if base < 0 {
+		return ""
 	}
-	return tracker
+	rise := m.used - m.strata[base].used
+	// At least one, or a machine of under 100 KiB would divide by zero below.
+	if rise < max(1, m.total/100) {
+		return ""
+	}
+	left := (m.total - m.used) * (m.newest() - m.times[base]) / rise
+	if left > memorySoonMs {
+		return ""
+	}
+	// Nobody can say to the second, until it is seconds.
+	if left >= 60_000 {
+		left = left / 60_000 * 60_000
+	}
+	return "full in about " + spanText(left) + " at this pace"
+}
+
+func (m *memoryModel) usedPercent() int64 { return percentOf(m.used, m.total) }
+
+// percentOf is a whole percentage, rounded half up.
+func percentOf(part, whole int64) int64 {
+	if whole <= 0 {
+		return 0
+	}
+	return (part*200 + whole) / (whole * 2)
+}
+
+// -------------------------------------------------------------------- words
+
+const gibInKiB = 1_048_576
+
+// sizeText is KiB as people say it: "512 KiB", "312 MiB", "2.1 GiB".
+func sizeText(kib int64) string {
+	if kib < 1024 {
+		return fmt.Sprintf("%d KiB", kib)
+	}
+	if mib := (kib + 512) / 1024; mib < 1024 {
+		return fmt.Sprintf("%d MiB", mib)
+	}
+	// In tenths of a unit, rounded half up.
+	unit, name := int64(gibInKiB), "GiB"
+	tenths := (kib*10 + unit/2) / unit
+	if tenths >= 10_240 {
+		unit, name = gibInKiB*1024, "TiB"
+		tenths = (kib*10 + unit/2) / unit
+	}
+	return fmt.Sprintf("%d.%d %s", tenths/10, tenths%10, name)
+}
+
+// spanText is milliseconds as "40s", "4m", "4m 5s" or "2h 3m".
+func spanText(ms int64) string {
+	seconds := max(0, ms/1000)
+	minutes := seconds / 60
+	switch {
+	case seconds < 60:
+		return fmt.Sprintf("%ds", seconds)
+	case minutes >= 60:
+		return fmt.Sprintf("%dh %dm", minutes/60, minutes%60)
+	case seconds%60 == 0:
+		return fmt.Sprintf("%dm", minutes)
+	}
+	return fmt.Sprintf("%dm %ds", minutes, seconds%60)
+}
+
+// timeOfDay is a moment as local "hh:mm:ss".
+func timeOfDay(at, zone int64) string {
+	seconds := (at + zone*60_000) / 1000 % 86_400
+	return fmt.Sprintf("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
 }

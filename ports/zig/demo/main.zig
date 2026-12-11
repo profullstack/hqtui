@@ -3,10 +3,11 @@ const h = @import("hqtui");
 const m = @import("model.zig");
 const view = @import("view.zig");
 const collect = @import("collect.zig");
-const memory = @import("memory.zig");
+const story = @import("story.zig");
 
 test {
     _ = @import("tests.zig");
+    _ = @import("memory_tests.zig");
 }
 
 pub const Options = struct { sim: bool = false, real: bool = false, snapshot: bool = false, help: bool = false, version: bool = false, seed: u32 = 1337, fps: u32 = 30, interval: f64 = 1, width: usize = 160, height: usize = 50, ticks: usize = 0, theme: usize = 0, screen: usize = 0, format: []const u8 = "text" };
@@ -102,22 +103,9 @@ fn stamp(state: *m.State, io: std.Io) !void {
     const seconds: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).nanoseconds, 1_000_000_000));
     _ = try std.fmt.bufPrint(&state.clock, "{d:0>2}:{d:0>2}:{d:0>2}", .{ seconds / 3600 % 24, seconds / 60 % 60, seconds % 60 });
 }
-/// Take a memory reading at `memory_now`: what the collector last saw, or the
-/// script when there is no machine behind the demo.
-fn recordMemory(state: *m.State, io: std.Io) !void {
-    try stamp(state, io);
-    if (!state.real) {
-        var apps: memory.ScenarioApps = undefined;
-        return state.memory.record(state.memory_now, memory.scenario(state.memory_now, &apps), state.clock);
-    }
-    const data = m.get(state.data(), "apps");
-    // Absent when the processes could not be read, which is not the same as
-    // every app having quit.
-    if (data != .array) return;
-    const apps = try state.gpa.alloc(memory.App, data.array.items.len);
-    defer state.gpa.free(apps);
-    for (apps, data.array.items) |*app, v| app.* = .{ .name = m.string(m.get(v, "name")), .bytes = m.num(m.get(v, "bytes")), .processes = @intFromFloat(m.num(m.get(v, "processes"))), .largest = m.num(m.get(v, "largest")) };
-    try state.memory.record(state.memory_now, .{ .total = m.num(m.at(state.data(), "memory.total")), .used = m.num(m.at(state.data(), "memory.used")), .apps = apps }, state.clock);
+/// Show the memory screen what the collector last read.
+fn observe(state: *m.State) !void {
+    if (state.reading) |reading| try state.memory.observe(reading);
 }
 pub fn main(init: std.process.Init) !void {
     var args = init.minimal.args.iterate();
@@ -149,17 +137,13 @@ pub fn main(init: std.process.Init) !void {
     state.theme = o.theme;
     if (real) {
         try collect.refresh(&state, init.io);
+        try observe(&state);
     } else {
         for (0..o.ticks) |_| try state.simulate();
     }
     if (o.snapshot) {
-        if (real) {
-            try recordMemory(&state, init.io);
-        } else {
-            // Far enough into the script that the still shows something.
-            state.memory_now = 9;
-            try memory.play(&state.memory, state.memory_now, 0.5);
-        }
+        // A single picture shows the story at its height.
+        if (real) try stamp(&state, init.io) else try state.tellStory(story.climax);
         var screen = try h.renderToScreen(init.gpa, o.width, o.height, m.themes[state.theme], h.Body.with(&state, view.render));
         defer screen.deinit();
         const output = if (m.eq(o.format, "ansi")) try screen.ansi() else if (m.eq(o.format, "html")) try h.testing.renderToHtml(screen.allocator(), screen, .{}) else try screen.text();
@@ -173,9 +157,8 @@ pub fn main(init: std.process.Init) !void {
     defer if (thread) |t| t.join();
     var app = try h.App.init(init.gpa, .{ .terminal = .{ .env = .fromEnviron(&init.minimal.environ) }, .theme = m.themes[state.theme], .fps = o.fps, .quit_keys = &.{}, .focus_navigation = false });
     defer app.deinit();
-    var memory_start = now(init.io);
-    try recordMemory(&state, init.io);
     var next: f64 = 0;
+    var next_story = now(init.io) + story.play_seconds;
     var last_frame = now(init.io);
     while (app.running()) {
         for (try app.poll()) |event| switch (event) {
@@ -200,21 +183,16 @@ pub fn main(init: std.process.Init) !void {
         };
         if (!app.running()) break;
         interact(&app, &state);
-        if (state.memory_replay) {
-            state.memory_replay = false;
-            memory_start = now(init.io);
-            state.memory_now = 0;
-            state.memory.reset();
-            try recordMemory(&state, init.io);
-        }
         if (thread != null and worker.done.load(.acquire)) {
             thread.?.join();
             thread = null;
             if (!worker.failed and !state.paused) {
                 std.mem.swap(std.json.Parsed(m.Value), &state.parsed, &worker.state.parsed);
                 state.missing = worker.state.missing;
-                state.memory_now = now(init.io) - memory_start;
-                try recordMemory(&state, init.io);
+                state.reading = worker.state.reading;
+                // It is in the arena that was swapped in, so it comes along.
+                worker.state.reading = null;
+                try observe(&state);
             }
         }
         if (!state.paused and thread == null and now(init.io) >= next) {
@@ -225,18 +203,18 @@ pub fn main(init: std.process.Init) !void {
                 next = now(init.io) + o.interval;
             } else {
                 try state.simulate();
-                state.memory_now = now(init.io) - memory_start;
-                try recordMemory(&state, init.io);
                 next = now(init.io) + 0.1;
             }
+        }
+        if (!state.paused and now(init.io) >= next_story) {
+            try state.playStory();
+            next_story = now(init.io) + story.play_seconds;
         }
         if (!m.eq(app.theme.name, m.themes[state.theme])) app.setTheme(m.themes[state.theme]);
         if (app.collapseBorders() != state.collapse) app.setCollapseBorders(state.collapse);
         const current = now(init.io);
         state.fps = 1 / @max(0.001, current - last_frame);
         last_frame = current;
-        // Every frame, not every reading, so the chart scrolls and the bars glide.
-        if (!state.paused) state.memory_now = now(init.io) - memory_start;
         try stamp(&state, init.io);
         const stats = try app.draw(h.Body.with(&state, view.render));
         state.render_ms = @as(f64, @floatFromInt(stats.render_ns)) / 1e6;

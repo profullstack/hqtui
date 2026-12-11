@@ -1,6 +1,7 @@
 import os from "node:os";
 import type { Collector, SystemSample } from "./types.ts";
 import { baseSample, loadAverage, primaryInterface, push, ratePerSecond, sh } from "./common.ts";
+import { parseWindowsProcesses, takeReading } from "./apps.ts";
 
 /** One PowerShell round-trip per refresh; CIM covers CPU, memory, disk and net. */
 async function powershell(script: string): Promise<unknown> {
@@ -125,20 +126,10 @@ export class WindowsCollector implements Collector {
       command: String(row.ProcessName),
     }));
 
-    // Grouped in PowerShell: the list above is the 40 busiest, and serializing
-    // every process on the machine to add up one column takes seconds.
-    const groups = await powershell(
-      "Get-Process | Group-Object ProcessName | ForEach-Object { $m = $_.Group | Measure-Object WorkingSet64 -Sum -Maximum; " +
-        "[pscustomobject]@{ Name = $_.Name; Count = $_.Count; Bytes = $m.Sum; Largest = $m.Maximum } }",
-    );
-    s.apps = asArray<{ Name: string; Count: number; Bytes: number; Largest: number }>(groups)
-      .map((g) => ({
-        name: String(g.Name),
-        bytes: Number(g.Bytes) || 0,
-        processes: Number(g.Count) || 1,
-        largest: Number(g.Largest) || 0,
-      }))
-      .filter((app) => app.bytes > 0);
+    // Every process, not the forty above: WorkingSet64, because the older
+    // property wraps round at two gigabytes.
+    const all = await powershell("Get-Process | Select-Object ProcessName,WorkingSet64");
+    s.reading = takeReading(parseWindowsProcesses(asArray(all)), s.memory) ?? s.reading;
   }
 
   current(): SystemSample {

@@ -1,6 +1,6 @@
 #pragma once
 #include "json.hpp"
-#include "memory.hpp"
+#include "memory_model.hpp"
 #include <chrono>
 #include <iomanip>
 #include <iterator>
@@ -13,6 +13,10 @@ inline constexpr const char *screens[] = {
     "memory"};
 inline constexpr int screen_count = int(std::size(screens));
 inline constexpr int memory_index = screen_count - 1;
+/// The key that jumps straight to a screen. Digits run out at ten.
+inline std::string screen_key(int index) {
+  return index < 10 ? std::to_string((index + 1) % 10) : "m";
+}
 inline constexpr const char *themes[] = {
     "dark",   "dracula",    "nord",          "tokyo-night", "gruvbox",
     "matrix", "monochrome", "high-contrast", "light"};
@@ -115,12 +119,14 @@ struct State {
   std::size_t changed_cells = 0, output_bytes = 0;
   std::string clock = "12:00:00", input = "", filter, query, last_key = "—",
               last_mouse = "—", focused = "dashboard.processes";
-  /// Memory screen: what it has seen, and the time it is drawing.
-  MemoryTracker memory;
-  double memory_now = 0;
-  MemoryCursor memory_cursor;
-  /// Asks the main loop, which owns the clock, to start the script over.
-  bool memory_replay = false;
+  /// Everything the memory screen has seen, and, when the machine is an
+  /// invented one, how far its story has got.
+  Memory memory;
+  int story_step = 0;
+  void restart_story(int steps = story_prelude) {
+    memory = story_memory(steps);
+    story_step = steps;
+  }
   std::vector<std::string> key_log;
   std::map<std::string, Pane> panes;
   std::vector<Region> regions;
@@ -146,6 +152,22 @@ struct State {
     return rows;
   }
 };
+/// Set the memory screen up from one case of the conformance fixture: the
+/// readings it has had, and what the user has picked, typed and scrolled.
+/// `trace` holds the readings, of which the case says how many to use.
+inline void restore_memory(State &s, const Json &moment, const Json &trace) {
+  s.memory = {};
+  auto &readings = trace.array();
+  auto wanted = moment["readings"].n(double(readings.size()));
+  for (std::size_t i = 0; i < readings.size() && double(i) < wanted; i++)
+    observe(s.memory, reading_from(readings[i]));
+  s.memory.picked = moment["picked"].s("");
+  s.filter = moment["filter"].s("");
+  s.real = moment["source"].s("simulated").rfind("simulated", 0) != 0;
+  s.panes["memory.log"].log = true;
+  s.panes["memory.log"].offset =
+      int(std::clamp(moment["logBack"].n(), 0., double(s.memory.log.size())));
+}
 struct DataColumn {
   std::string key;
   Column column;

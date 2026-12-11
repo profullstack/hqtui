@@ -5,6 +5,7 @@ const m = @import("model.zig");
 const sensors = @import("sensors.zig");
 const traffic = @import("traffic.zig");
 const memory = @import("memory.zig");
+const apps = @import("apps.zig");
 const Value = m.Value;
 fn read(a: std.mem.Allocator, io: std.Io, path: []const u8) []const u8 {
     return @import("native_io.zig").read(a, io, path);
@@ -47,52 +48,23 @@ fn history(_: std.mem.Allocator, s: *Value, path: []const u8, ring: *[240]f64, c
     const target = m.ptr(s, path);
     for (ring[0..@min(count + 1, 240)]) |v| try target.array.append(f(v));
 }
-/// Every process grouped into apps, from /proc rather than `ps`, whose output
-/// is capped. Null when /proc could not be listed.
-fn appMemory(a: std.mem.Allocator, gpa: std.mem.Allocator, io: std.Io) !?Value {
+/// Every process, grouped into apps, for the memory screen. Null when they could
+/// not be read, which is not the same as every app having quit.
+fn memoryReading(state: *m.State, a: std.mem.Allocator, io: std.Io) !?memory.Reading {
     // Thousands of small files, none of them wanted once they are added up.
-    var arena = std.heap.ArenaAllocator.init(gpa);
+    var arena = std.heap.ArenaAllocator.init(state.gpa);
     defer arena.deinit();
-    const tmp = arena.allocator();
-    var dir = std.Io.Dir.cwd().openDir(io, "/proc", .{ .iterate = true }) catch return null;
-    defer dir.close(io);
-    var iter = dir.iterate();
-    var processes: std.ArrayList(memory.Process) = .empty;
-    while (iter.next(io) catch return null) |entry| {
-        const pid = std.fmt.parseInt(u32, entry.name, 10) catch continue;
-        var process: memory.Process = .{ .name = "", .rss = 0 };
-        var comm: []const u8 = "";
-        var lines = std.mem.splitScalar(u8, read(tmp, io, try std.fmt.allocPrint(tmp, "/proc/{d}/status", .{pid})), '\n');
-        while (lines.next()) |line| {
-            const cut = std.mem.indexOfScalar(u8, line, ':') orelse continue;
-            const value = std.mem.trim(u8, line[cut + 1 ..], " \tkB");
-            if (m.eq(line[0..cut], "Name")) {
-                comm = std.mem.trim(u8, line[cut + 1 ..], " \t");
-            } else if (m.eq(line[0..cut], "VmRSS")) {
-                process.rss = number(value) * 1024;
-            } else if (m.eq(line[0..cut], "RssFile") or m.eq(line[0..cut], "RssShmem")) {
-                process.shared += number(value) * 1024;
-            }
-        }
-        // Kernel threads hold nothing, and neither does a process that has gone.
-        if (process.rss <= 0) continue;
-        const args = try tmp.dupe(u8, read(tmp, io, try std.fmt.allocPrint(tmp, "/proc/{d}/cmdline", .{pid})));
-        std.mem.replaceScalar(u8, args, 0, ' ');
-        process.command = args;
-        process.name = memory.bestName(comm, memory.processName(args));
-        try processes.append(tmp, process);
-    }
-    if (processes.items.len == 0) return null;
-    var out = std.json.Array.init(a);
-    for (try memory.groupApps(tmp, processes.items)) |app| {
-        try out.append(try object(a, &.{ "name", "bytes", "processes", "largest" }, &.{ string(try a.dupe(u8, app.name)), f(app.bytes), f(@floatFromInt(app.processes)), f(app.largest) }));
-    }
-    return .{ .array = out };
+    const processes = try apps.linuxProcesses(arena.allocator(), io);
+    const at: i64 = @intCast(@divFloor(std.Io.Timestamp.now(io, .real).nanoseconds, std.time.ns_per_ms));
+    const zone = apps.parseZone(command(a, io, &.{ "date", "+%z" }) orelse "") orelse 0;
+    return apps.takeReading(a, processes, m.num(m.at(state.data(), "memory.total")), m.num(m.at(state.data(), "memory.used")), at, zone);
 }
 pub fn refresh(state: *m.State, io: std.Io) !void {
     const fresh = try std.json.parseFromSlice(Value, state.gpa, @embedFile("sample.json"), .{});
     state.parsed.deinit();
     state.parsed = fresh;
+    // It went with the arena it was in.
+    state.reading = null;
     const s = &state.parsed.value;
     const a = state.allocator();
     m.blank(s);
@@ -202,7 +174,7 @@ pub fn refresh(state: *m.State, io: std.Io) !void {
     try history(a, s, "network.upHistory", &state.tx_history, state.history_count, up);
     try packetCounters(state, read(a, io, "/proc/net/snmp"), dt);
     var missing: std.ArrayList([]const u8) = .empty;
-    if (try appMemory(a, state.gpa, io)) |apps| try s.object.put(a, "apps", apps);
+    state.reading = try memoryReading(state, a, io);
     const ps = command(a, io, &.{ "ps", "-axo", "pid=,pcpu=,pmem=,rss=,nlwp=,stat=,user=,comm=" }) orelse blk: {
         try missing.append(a, "processes");
         break :blk "";

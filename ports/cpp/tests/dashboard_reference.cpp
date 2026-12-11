@@ -27,13 +27,15 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
       if (std::string(argv[i]) == "--collapsed")
         collapsed = true;
-      // --trace FILE NOW: what the memory screen draws, as recorded up to NOW.
-      if (std::string(argv[i]) == "--trace" && i + 2 < argc) {
+      // --moment FILE N: what the memory screen has seen in case N of the
+      // conformance fixture.
+      if (std::string(argv[i]) == "--moment" && i + 2 < argc) {
         std::ifstream in(argv[i + 1], std::ios::binary);
         std::string source{std::istreambuf_iterator<char>(in), {}};
-        s.memory_now = std::stod(argv[i + 2]);
-        demo::record_trace(s.memory, demo::Json::parse(source)["trace"],
-                           s.memory_now);
+        auto fixture = demo::Json::parse(source);
+        demo::restore_memory(
+            s, fixture["cases"].at(std::size_t(std::stoi(argv[i + 2]))),
+            fixture["trace"]);
       }
     }
     s.collapse = collapsed;

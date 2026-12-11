@@ -1,7 +1,7 @@
 import type { Theme } from "@profullstack/hqtui";
 import type { SystemSample } from "./system/index.ts";
-import { MemoryTracker } from "./memory.ts";
 import type { KillDialog } from "./kill-dialog.ts";
+import { createMemory, type Memory } from "./memory/model.ts";
 
 export type ScreenName =
   | "dashboard" | "traffic" | "sessions" | "network" | "services"
@@ -27,6 +27,8 @@ export const SCREEN_KEYS: Record<ScreenName, string> = {
 
 export interface DemoState {
   sample: SystemSample;
+  /** Everything the memory screen has seen. */
+  memory: Memory;
   screen: ScreenName;
   source: string;
   unavailable: string[];
@@ -62,11 +64,6 @@ export interface DemoState {
   worldHovered: string;
   /** Whether the world map is framed on the selection rather than the globe. */
   worldZoom: boolean;
-  /** Memory screen: what it has seen, and the time it is drawing. */
-  memory: MemoryTracker;
-  memoryNow: number;
-  /** The app the memory cursor is on, which outlives its row number. */
-  memoryCursor: { name: string; index: number; order: string[] };
   toggle: boolean;
   checkbox: boolean;
   selectOpen: boolean;
@@ -162,6 +159,7 @@ export function createState(
 ): DemoState {
   return {
     sample,
+    memory: createMemory(),
     sensorNote,
     screen: "dashboard",
     source,
@@ -181,9 +179,6 @@ export function createState(
     paletteQuery: "",
     paletteIndex: 0,
     themeIndex: 0,
-    memory: new MemoryTracker(),
-    memoryNow: 0,
-    memoryCursor: { name: "", index: 0, order: [] },
     toggle: true,
     checkbox: true,
     selectOpen: false,
