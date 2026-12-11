@@ -73,7 +73,7 @@ included, but those packages have **not** been published to their registries.
 - [Protocol and limits](PROTOCOL.md), [C ABI](include/hqtui_bindings.h).
 
 Compile Nim first with `sh ports/nim/tests/build.sh` from the repository root.
-The acceptance runner `tests/check.py` uses the actual language runtimes, checks 268 shared
+The acceptance runner `tests/check.py` uses the actual language runtimes, checks 360 shared
 TypeScript demo-body frames per binding, exercises independent widget builders,
 UTF-8, errors, ownership, diff/resize, eleven-tab PTYs, custom interactive apps and
 signal cleanup. Linux additionally checks live snapshots and injected sensor,

@@ -6,7 +6,7 @@
 import std/[json, os, strutils]
 export json
 
-const version* = "0.16.1"
+const version* = "0.17.0"
 
 const
   engine = currentSourcePath().parentDir / "hqtui" / "engine"
@@ -47,8 +47,10 @@ const
 {.compile(engine / "cpp/demo/dashboard.cpp", cppFlags).}
 {.compile(engine / "cpp/demo/telemetry.cpp", cppFlags).}
 {.compile(engine / "cpp/demo/showcase.cpp", cppFlags).}
-{.compile(engine / "cpp/demo/memory.cpp", cppFlags).}
-{.compile(engine / "cpp/demo/memory_screen.cpp", cppFlags).}
+{.compile(engine / "cpp/demo/memory_model.cpp", cppFlags).}
+{.compile(engine / "cpp/demo/memory_story.cpp", cppFlags).}
+{.compile(engine / "cpp/demo/memory_view.cpp", cppFlags).}
+{.compile(engine / "cpp/demo/process_memory.cpp", cppFlags).}
 {.compile(engine / "bindings/src/bridge.cpp", cppFlags).}
 when defined(macosx):
   {.passL: "-lc++".}

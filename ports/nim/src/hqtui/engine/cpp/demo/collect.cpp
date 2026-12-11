@@ -1,6 +1,8 @@
 #include "collect.hpp"
+#include "process_memory.hpp"
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <thread>
@@ -163,58 +165,41 @@ static void history(Json &j, double value) {
   a.emplace_back(value);
 }
 #if defined(__linux__)
-/// Every process holding memory, grouped into apps. Read from /proc rather
-/// than the process table above, whose names cannot hold a space and whose
-/// output is bounded: the app holding the most memory is often doing nothing.
-static Json::Array read_apps(const std::atomic<bool> *cancel) {
+/// Memory by app, now, or nothing when the processes could not be read.
+/// `memory` is the machine's, in bytes.
+static std::optional<Reading> take_reading(const Json &memory,
+                                           const std::atomic<bool> *cancel) {
   std::vector<ProcessMemory> processes;
   std::error_code ec;
   for (auto &entry : std::filesystem::directory_iterator("/proc", ec)) {
     if (cancel && cancel->load())
-      break;
-    auto pid = entry.path().filename().string();
-    if (pid.find_first_not_of("0123456789") != pid.npos)
+      return {};
+    auto path = entry.path();
+    if (path.filename().string().find_first_not_of("0123456789") !=
+        std::string::npos)
       continue;
-    ProcessMemory p;
-    std::string comm;
-    for (auto &line : lines(read_file(entry.path().string() + "/status"))) {
-      auto colon = line.find(':');
-      auto key = line.substr(0, colon);
-      if (key == "Name")
-        comm = trim(line.substr(colon + 1));
-      else if (key == "VmRSS")
-        p.rss = numeric(line.substr(colon + 1)) * 1024;
-      else if (key == "RssFile" || key == "RssShmem")
-        // Pages other processes may be holding too.
-        p.shared += numeric(line.substr(colon + 1)) * 1024;
-    }
-    if (!(p.rss > 0))
-      continue;
-    p.command = read_file(entry.path().string() + "/cmdline", 4096);
-    std::replace(p.command.begin(), p.command.end(), '\0', ' ');
-    auto argv = words(p.command);
-    if (argv.empty())
-      p.name = comm;
-    else {
-      // argv[0] is not truncated, so it wins unless it was cut at a space,
-      // which shows as the kernel's own name carrying on where it stops.
-      p.name = argv[0][0] == '['
-                   ? argv[0]
-                   : argv[0].substr(argv[0].find_last_of('/') + 1);
-      if (p.name.empty())
-        p.name = argv[0];
-      if (comm.size() > p.name.size() && comm.rfind(p.name, 0) == 0)
-        p.name = comm;
-    }
-    processes.push_back(std::move(p));
+    // A process may exit between being listed and being read, which leaves
+    // these empty and is as if it had never been listed.
+    auto status = read_file((path / "status").string());
+    if (auto one = parse_status(
+            status, read_file((path / "cmdline").string(), 4096)))
+      processes.push_back(std::move(*one));
   }
-  Json::Array apps;
-  for (auto &app : group_apps(processes))
-    apps.push_back(Json::Object{{"name", app.name},
-                                {"bytes", app.bytes},
-                                {"processes", app.processes},
-                                {"largest", app.largest}});
-  return apps;
+  Reading out;
+  out.apps = group_apps(processes);
+  out.total_kib = std::llround(memory["total"].n() / 1024);
+  out.used_kib = std::llround(memory["used"].n() / 1024);
+  if (out.apps.empty() || out.total_kib <= 0)
+    return {};
+  auto moment = std::chrono::system_clock::now();
+  out.at = std::chrono::duration_cast<std::chrono::milliseconds>(
+               moment.time_since_epoch())
+               .count();
+  std::time_t seconds = std::chrono::system_clock::to_time_t(moment);
+  std::tm local{};
+  if (localtime_r(&seconds, &local))
+    out.zone = local.tm_gmtoff / 60;
+  return out;
 }
 #endif
 Collector::Collector(const Json &shape) : data(clear(shape)) {
@@ -472,7 +457,10 @@ void Collector::refresh(const std::atomic<bool> *cancel) {
                                      {"command", cmd}});
   }
   data["processes"] = processes;
-  data["apps"] = read_apps(cancel);
+  // Every other time, because it reads two files for every process.
+  if (refreshes++ % 2 == 0)
+    if (auto reading = take_reading(memory, cancel))
+      data["reading"] = to_json(*reading);
   system["processCount"] = int(processes.size());
   system["threadCount"] = threads;
   telemetry["states"] = Json::Object{{"total", int(processes.size())},

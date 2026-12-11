@@ -1,6 +1,6 @@
 ## Replays ports/conformance/fixtures/demo-parity.json, the TypeScript reference
 ## frames for ten demo screens at several sizes, themes and border modes, and
-## demo-memory.json, the eleventh, whose cases share a recorded trace.
+## demo-memory.json, the eleventh, at moments along one recorded trace.
 ## ports/bindings/tests/check.py replays the same group across every binding;
 ## this is the copy `nimble test` runs on its own.
 import std/[json, os, strformat, unittest]
@@ -31,8 +31,10 @@ suite "conformance: demo-parity":
 suite "conformance: demo-memory":
   test "every reference frame matches, cell hash for cell hash":
     let memory = parseFile(fixtures / "demo-memory.json")
-    check memory["cases"].len == 28
+    check memory["cases"].len == 120
     for c in memory["cases"]:
-      let screen = $ %*{"screen": "memory", "now": c["now"], "trace": memory["trace"]}
-      checkpoint &"""{c["now"]} s {c["width"].getInt}x{c["height"].getInt} {c["theme"].getStr} collapsed={c["collapsed"]}"""
-      check c.hashes(screen) == c["hashes"]
+      # The readings so far, and what the user has done since.
+      let moment = %*{"screen": "memory", "trace": memory["trace"].elems[0 ..< c["readings"].getInt]}
+      for key in ["readings", "picked", "filter", "logBack", "source"]: moment[key] = c[key]
+      checkpoint &"""{c["readings"]} readings {c["width"].getInt}x{c["height"].getInt} {c["theme"].getStr} collapsed={c["collapsed"]}"""
+      check c.hashes($moment) == c["hashes"]

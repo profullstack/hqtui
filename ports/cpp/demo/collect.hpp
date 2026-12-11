@@ -9,6 +9,7 @@ std::string command(const std::vector<std::string> &,
 struct Collector {
   Json data;
   double last = 0;
+  int refreshes = 0;
   std::map<std::string, double> counters;
   explicit Collector(const Json &shape);
   void refresh(const std::atomic<bool> *cancel = nullptr);

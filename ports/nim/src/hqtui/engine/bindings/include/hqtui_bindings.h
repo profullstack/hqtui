@@ -27,9 +27,9 @@ int hqb_collapse(hqb_scene *scene, int enabled);
  */
 const char *hqb_render(hqb_scene *scene, const char *format);
 /* Render a shared deterministic demo body at the scene's size/theme. `screen`
- * is a name, or for the memory screen a JSON object carrying the readings to
- * draw: {"screen":"memory","now":9,"trace":[{"time":0,"clock":"12:00:00",
- * "total":...,"used":...,"apps":[{"name","bytes","processes","largest"}]}]}. */
+ * is a name, or a JSON object of at most 1 MiB that also says what the memory
+ * screen has seen: {"screen":"memory","trace":[{"at","zone","totalKib",
+ * "usedKib","apps":[{"name","kib","processes","resident"}]}]}. See PROTOCOL.md. */
 const char *hqb_demo_frame(hqb_scene *scene, const char *screen,
                            const char *format);
 /* A pure function of the kit by name, its arguments as a JSON object and its

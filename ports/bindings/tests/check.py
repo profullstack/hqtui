@@ -51,7 +51,7 @@ def terminal(language, custom=False, terminate=False):
         if not custom:
             for key,label in [(b'2',b'Protocols'),(b'3',b'Active Sessions'),(b'4',b'Connections'),
                               (b'5',b'Filesystems'),(b'6',b'Buttons & Inputs'),(b'7',b'Braille'),
-                              (b'8',b'Theme'),(b'9',b'Last Events'),(b'0',b'Full-screen churn')]:
+                              (b'8',b'Theme'),(b'9',b'Last Events'),(b'0',b'Full-screen churn'),(b'm',b'Noticed')]:
                 output.clear();os.write(master,key);frame(label)
         fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',30,80,0,0))
         if terminate: os.kill(proc.pid,signal.SIGTERM)
@@ -71,15 +71,15 @@ def terminal(language, custom=False, terminate=False):
 
 def main():
     cases=json.loads((ROOT/'ports/conformance/fixtures/demo-parity.json').read_text())
-    # The memory screen draws a history, so each of its cases carries the trace in
-    # place of the bare screen name; the render programs pass it along untouched.
+    # The memory screen is drawn from what it has seen, so its cases carry that in
+    # place of a bare screen name; the render programs pass it along untouched.
     memory=json.loads((ROOT/'ports/conformance/fixtures/demo-memory.json').read_text())
-    assert len(memory['cases'])==28,len(memory['cases'])
-    cases+=[{**{key:case[key] for key in ('width','height','theme','collapsed','hashes')},
-             'label':f"memory at {case['now']} s",
-             'screen':json.dumps({'screen':'memory','now':case['now'],
-                                  'trace':[entry for entry in memory['trace'] if entry['time']<=case['now']]})}
-            for case in memory['cases']]
+    assert len(memory['cases'])==120,len(memory['cases'])
+    for case in memory['cases']:
+        moment={key:case[key] for key in ('readings','picked','filter','logBack','source')}
+        cases.append({**{key:case[key] for key in ('width','height','theme','collapsed','hashes')},
+                      'label':f"memory after {case['readings']} readings",
+                      'screen':json.dumps({'screen':'memory',**moment,'trace':memory['trace'][:case['readings']]})})
     # Custom API is exercised separately: all binding languages submit this tree,
     # and their own builders are tested by core and interactive hello programs.
     tree={'type':'col','children':[

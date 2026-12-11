@@ -69,9 +69,11 @@ rendering with terminal presentation without forcing a fresh full frame. `hashes
 is an inspection/testing format, not a persistent application protocol.
 
 `demo_frame(screen, format)` renders the shared deterministic sample body, useful
-for acceptance tests. The memory screen draws a history: pass its name for the
-scripted one, or `{"screen":"memory","now":9,"trace":[...]}` as the screen to draw
-readings of your own, shaped as in `ports/conformance/fixtures/demo-memory.json`.
+for acceptance tests. The memory screen draws what it has seen. Its name alone
+shows its invented story; to show readings of your own, pass a JSON object as the
+screen: `{"screen":"memory","trace":[...],"readings":25,"picked":"","filter":"",
+"logBack":0,"source":"linux /proc"}`. `trace` is required and the rest optional;
+they mean what they do in `ports/conformance/fixtures/demo-memory.json`.
 `demo(arguments)` synchronously runs the shared interactive
 or snapshot demo inside the calling runtime. It is not a general callback-driven
 application API; build custom applications with Scene and the language builder.
