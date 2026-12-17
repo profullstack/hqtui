@@ -167,9 +167,9 @@ export default async function Home() {
               priority
               className="mx-auto mb-6 w-[22rem] max-w-full sm:w-[30rem]"
             />
-            <h1 className="sr-only">HQTUI — High Quality Terminal UI for TypeScript, Rust, Go, Python, Zig and C++</h1>
+            <h1 className="sr-only">HQTUI — High Quality Terminal UI for TypeScript, Rust, Go, Python, Zig, C++ and Tavi</h1>
             <p className="mb-6 text-balance text-lg text-white/70">
-              High Quality Terminal UI for TypeScript, Rust, Go, Python, Zig and C++
+              High Quality Terminal UI for TypeScript, Rust, Go, Python, Zig, C++ and Tavi
             </p>
             <Badge variant="secondary" className="mb-5 font-mono text-xs">
               v0.17.0 · {COUNT} language demos · MIT
@@ -287,8 +287,8 @@ export default async function Home() {
         </h2>
         <p className="mt-3 max-w-3xl text-white/60">
           Build in TypeScript or use a native Rust, Go, Python or Zig implementation.
-          C++ now has a native ten-screen demo over the shared C rendering core, with an experimental library API.
-          Ruby, PHP and Perl add experimental bindings to that same engine, with APIs for your own CLI applications.
+          Tavi compiles dashboard formulas to native code and uses the same HQTUI renderer as C++.
+          Ruby, PHP, Perl and Nim add experimental bindings to that same engine, with APIs for your own CLI applications.
           COBOL links against nothing at all: it writes fixed-width records that an adapter renders, which is how a
           language with no binding can still draw a Braille chart.
           The native demos need no JavaScript runtime.
@@ -297,7 +297,7 @@ export default async function Home() {
           <p className="text-sm text-white/50">
             Every command checks latest main, builds in a private cache, and runs it.
             No manual clone or pull. Vanilla uses your installed toolchain; mise uses
-            the pinned toolchain. C++ uses pinned CMake with your installed GCC/Clang.
+            the pinned toolchain. C++ and Tavi use pinned CMake with your installed GCC/Clang.
             Git and curl are required; the first build takes longer.
           </p>
         </div>
@@ -309,7 +309,8 @@ export default async function Home() {
           {LANGUAGES.map((language) => (
             <div
               key={language.id}
-              className="flex flex-col rounded-xl border border-white/10 bg-white/[0.02] p-5 transition-colors hover:border-[#5fff87]/50"
+              id={language.id === "tavi" ? "tavi" : undefined}
+              className="flex scroll-mt-20 flex-col rounded-xl border border-white/10 bg-white/[0.02] p-5 transition-colors hover:border-[#5fff87]/50"
             >
               <h3 className="font-mono text-lg font-bold">
                 <Link

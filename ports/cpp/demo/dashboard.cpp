@@ -1,6 +1,10 @@
 #include "model.hpp"
 namespace demo {
-static void cpu_panel(UI &ui, State &s, int columns, Constraint size = fr()) {
+#ifdef HQTUI_TAVI
+void tavi_panel(UI &, State &, int, Constraint);
+static constexpr auto primary_panel = tavi_panel;
+#else
+static void primary_panel(UI &ui, State &s, int columns, Constraint size = fr()) {
   const auto &c = s.data["cpu"];
   ui.panel(
       "CPU Overview",
@@ -32,6 +36,7 @@ static void cpu_panel(UI &ui, State &s, int columns, Constraint size = fr()) {
       },
       size, percent(c["total"].n()));
 }
+#endif
 static void memory_panel(UI &ui, State &s, Constraint size = fr()) {
   const auto &m = s.data["memory"];
   ui.panel("Memory & Swap", [&](UI &p) {
@@ -325,7 +330,7 @@ void dashboard(UI &ui, State &s) {
   const int gap = s.panel_gap();
   if (ui.width() >= 150) {
     ui.row(cells(ui.height() >= 44 ? 19 : 16), gap, [&](UI &r) {
-      cpu_panel(r, s, 2, fr());
+      primary_panel(r, s, 2, fr());
       memory_panel(r, s, fr(.95));
       disks_panel(r, s, fr(.95));
       system_panel(r, s, fr(1.35));
@@ -342,7 +347,7 @@ void dashboard(UI &ui, State &s) {
     });
   } else if (ui.width() >= 100) {
     ui.row(cells(14), gap, [&](UI &r) {
-      cpu_panel(r, s, 2);
+      primary_panel(r, s, 2, fr());
       memory_panel(r, s);
       system_panel(r, s);
     });
@@ -356,7 +361,7 @@ void dashboard(UI &ui, State &s) {
     });
   } else {
     ui.row(cells(10), gap, [&](UI &r) {
-      cpu_panel(r, s, 1);
+      primary_panel(r, s, 1, fr());
       memory_panel(r, s);
     });
     ui.col(fr(), 0, [&](UI &c) { processes_panel(c, s); });

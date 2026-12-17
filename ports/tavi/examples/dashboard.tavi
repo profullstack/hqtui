@@ -1,0 +1,9 @@
+import { meter, progress, cpuPercent, memoryUsed, memoryTotal, cores, loadAverage, downloadRate, uploadRate, uptime } from "hqtui"
+
+print("CPU", meter(cpuPercent(), 100))
+print("RAM", progress(memoryUsed(), memoryTotal()))
+print("Cores", cores())
+print("Load 1m", loadAverage())
+print("Down KiB/s", downloadRate())
+print("Up KiB/s", uploadRate())
+print("Uptime h", uptime() / 3600)

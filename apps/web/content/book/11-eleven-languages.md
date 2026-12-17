@@ -1,10 +1,10 @@
 ---
-title: The same screen in eleven languages
+title: The same screen in twelve languages
 order: 11
 summary: Native ports, FFI bindings, and a bridge that lets COBOL draw a Braille chart.
 ---
 
-The same dashboard runs in eleven languages, and they are not all the same kind
+The same dashboard runs in twelve languages, and they are not all the same kind
 of thing. Knowing which kind you are using tells you what to expect.
 
 ## Native ports
@@ -89,6 +89,27 @@ that way.
 The same trick works for anything that can write a line of text. If you have a
 language with no port and no FFI, you have a bridge already.
 
+## Tavi dashboard formulas
+
+The Tavi demo uses the same collectors and native widgets as C++. The first
+panel gets its row names and calculations from a small Tavi program.
+
+```tavi
+import { meter, cpuPercent } from "hqtui"
+
+print("CPU", meter(cpuPercent(), 100))
+```
+
+Try it in a terminal with CMake and C/C++ build tools.
+
+```sh
+curl -fsSL https://hqtui.com/demo.sh | sh -s -- --system tavi
+```
+
+Edit [dashboard.tavi](https://github.com/profullstack/hqtui/tree/main/ports/tavi)
+and run `sh ports/tavi/generate.sh` before rebuilding. The demo includes its
+generated C11 kernel, so running it requires no Tavi compiler.
+
 ## Choosing
 
 - The language your project is in has a native port: use it, and you get
@@ -111,5 +132,5 @@ touches your checkout and never installs anything globally.
 Not code, in most cases. What is shared is the specification: the fixture
 scenes, the theme definitions, the layout rules, and the exact bytes the
 encoder should emit for a given diff. That is why the ports do not drift, and
-why adding a twelfth language is a matter of implementing against fixtures
+why adding a language is a matter of implementing against fixtures
 rather than guessing from documentation.

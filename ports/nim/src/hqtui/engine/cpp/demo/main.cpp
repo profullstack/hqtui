@@ -14,6 +14,11 @@
 #include <thread>
 #include <unistd.h>
 namespace demo {
+#ifdef HQTUI_TAVI
+static constexpr auto program_name = "hqtui-demo-tavi";
+#else
+static constexpr auto program_name = "hqtui-demo-cpp";
+#endif
 static volatile std::sig_atomic_t interrupted = 0;
 static void signal_handler(int value) { interrupted = value; }
 static bool write_all(std::string_view bytes) {
@@ -524,7 +529,7 @@ int hqtui_demo_main(int argc, char **argv) {
       std::string arg = argv[i];
       if (arg == "--help" || arg == "-h") {
         std::cout
-            << "hqtui-demo-cpp — native C++ reference demo\n--sim | --real  "
+            << demo::program_name << " — native HQTUI demo\n--sim | --real  "
                "--snapshot  --screen "
                "dashboard|traffic|sessions|network|services|components|"
                "graphics|themes|input|stress|memory\n--theme "
@@ -722,7 +727,7 @@ int hqtui_demo_main(int argc, char **argv) {
     terminal.restore();
     return interrupted ? 128 + interrupted : 0;
   } catch (const std::exception &e) {
-    std::cerr << "hqtui-demo-cpp: " << e.what() << "\n";
+    std::cerr << demo::program_name << ": " << e.what() << "\n";
     return 2;
   }
 }

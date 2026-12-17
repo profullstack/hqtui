@@ -28,6 +28,14 @@ run = "sh apps/web/public/demo.sh --mise php"
 description = "Update and run Perl binding demo"
 run = "sh apps/web/public/demo.sh --mise perl"
 
+[tasks."demo:tavi"]
+description = "Run the latest Tavi dashboard using pinned CMake"
+run = "sh apps/web/public/demo.sh --mise tavi"
+
+[tasks."demo-local:tavi"]
+description = "Build the local Tavi panel with the HQTUI renderer"
+run = ["cmake -S ports/cpp -B ports/cpp/build-demo -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF", "cmake --build ports/cpp/build-demo --target hqtui-demo-tavi --parallel 2", "ports/cpp/build-demo/hqtui-demo-tavi"]
+
 [tasks."demo:cpp"]
 description = "Update and run the native C++ ten-screen demo (requires C/C++ compiler)"
 run = "sh apps/web/public/demo.sh --mise cpp"

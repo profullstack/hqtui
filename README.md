@@ -3,7 +3,7 @@
 </p>
 <p align="center"><strong>High Quality Terminal UI</strong><br>
 btop-grade dashboards with a one-import API, dark by default, zero runtime dependencies.<br>
-TypeScript, Rust, Go, Python, Zig, C++, Ruby, PHP, Perl and Nim.</p>
+TypeScript, Rust, Go, Python, Zig, C++, Tavi, Ruby, PHP, Perl and Nim.</p>
 <p align="center">
   <a href="https://hqtui.com">hqtui.com</a> ·
   <a href="https://www.npmjs.com/package/@profullstack/hqtui">npm</a> ·
@@ -208,6 +208,7 @@ curl -fsSL https://hqtui.com/demo.sh | sh -s -- --system ruby
 curl -fsSL https://hqtui.com/demo.sh | sh -s -- --system php
 curl -fsSL https://hqtui.com/demo.sh | sh -s -- --system perl
 curl -fsSL https://hqtui.com/demo.sh | sh -s -- --system nim
+curl -fsSL https://hqtui.com/demo.sh | sh -s -- --system tavi
 ```
 
 `--system` uses the toolchain you already have installed. Swap it for `--mise`
@@ -443,6 +444,7 @@ and the same escape bytes, byte for byte.
 | [Go](ports/go/) | native port | standard library only | [README](ports/go/README.md) |
 | [Python](ports/python/) | native port | standard library only | [README](ports/python/README.md) |
 | [Zig](ports/zig/) | native port | standard library only | [README](ports/zig/README.md) |
+| [Tavi](ports/tavi/) | native dashboard panel with compiled formulas and HQTUI widgets | CMake and C/C++ | [README](ports/tavi/README.md) |
 | [C++](ports/cpp/) | native demo on the C core; library API experimental | none | [README](ports/cpp/README.md) |
 | [Ruby](ports/bindings/) | binding over the shared C ABI | the native engine | [README](ports/bindings/README.md) |
 | [PHP](ports/bindings/) | binding over the shared C ABI | the native engine | [README](ports/bindings/README.md) |
