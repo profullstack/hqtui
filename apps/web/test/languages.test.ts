@@ -8,7 +8,7 @@ const root = resolve(import.meta.dirname, "../../..");
 
 test("every supported language has latest-source vanilla and mise demo commands", () => {
   assert.deepEqual(LANGUAGES.map(({ id }) => id),
-    ["ruby", "php", "perl", "nim", "cpp", "typescript", "rust", "go", "python", "zig", "cobol"]);
+    ["tavi", "ruby", "php", "perl", "nim", "cpp", "typescript", "rust", "go", "python", "zig", "cobol"]);
   for (const language of LANGUAGES) {
     assert.ok(language.interactiveDemo.length > 0, language.id);
     assert.ok(language.interactiveDemo.startsWith(`curl -fsSL ${LAUNCHER} | sh -s -- --system ${language.id}`));
@@ -30,6 +30,7 @@ test("the bridge is the only language without a pinned toolchain", () => {
 
 test("native updater commands retain full-dashboard source entrypoints", () => {
   const files: Record<string, string[]> = {
+    tavi: ["examples/dashboard.tavi", "generated/kernel.c", "panel.cpp"],
     ruby: ["examples/dashboard.rb", "examples/hello.rb"],
     php: ["examples/dashboard.php", "examples/hello.php"],
     perl: ["examples/dashboard.pl", "examples/hello.pl"],

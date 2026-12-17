@@ -9,7 +9,7 @@ main() (
     note() { printf 'hqtui-demo: %s\n' "$*" >&2; }
     usage() {
         printf '%s\n' 'Usage: demo.sh [--mise|--system] [--check] LANGUAGE [demo arguments...]' \
-          'Languages: typescript (ts), rust, go, python, zig, cpp (c++), ruby, php, perl, nim, cobol' \
+          'Languages: typescript (ts), rust, go, python, zig, cpp (c++), ruby, php, perl, nim, tavi, cobol' \
           'Every invocation fetches latest main. --check prints the revision without building.' \
           'Defaults to mise when installed, otherwise uses your installed compiler/runtime.' \
           'Examples: demo.sh rust --sim; demo.sh --mise rust --snapshot'
@@ -32,11 +32,12 @@ main() (
         ts|typescript) language=typescript; tool=bun ;;
         rust|go|python|zig|ruby|perl|nim) tool=$language ;;
         php) tool=conda:php ;;
+        tavi) tool=cmake ;;
         cpp|c++) language=cpp; tool=cmake ;;
         # COBOL does not link against the library: it writes records that an
         # adapter renders, so the toolchain it needs is the adapter's.
         cob|cobol) language=cobol; tool=bun ;;
-        *) fail "Unsupported language '$language'. Use typescript, rust, go, python, zig, cpp, ruby, php, perl, nim or cobol. The C-only demo is not ready." ;;
+        *) fail "Unsupported language '$language'. Use typescript, rust, go, python, zig, cpp, ruby, php, perl, nim, tavi or cobol. The C-only demo is not ready." ;;
     esac
     # When invoked through curl | sh, the pipe is not the demo's keyboard.
     # Connect only interactive runs to the controlling terminal; preserve pipes
@@ -63,7 +64,7 @@ main() (
         command -v mise >/dev/null 2>&1 || fail 'mise was requested but is not installed. Install mise or omit --mise.'
     fi
     if [ "$manager" = system ] && [ "$check" -eq 0 ]; then
-        case "$language" in rust) driver=cargo ;; typescript|cobol) driver=bun ;; python) driver=python3 ;; cpp) driver=cmake ;; *) driver=$language ;; esac
+        case "$language" in rust) driver=cargo ;; typescript|cobol) driver=bun ;; python) driver=python3 ;; cpp|tavi) driver=cmake ;; *) driver=$language ;; esac
         driver_path=$(command -v "$driver") || fail "$driver is not installed. Install it, or use --mise."
         # Resolve a mise shim BEFORE entering the fetched checkout. Vanilla must
         # not accidentally load or ask to trust the downloaded mise.toml. Keep the
@@ -171,7 +172,7 @@ main() (
         go) minimum=1.22 ;;
         python) minimum=3.10 ;;
         zig) minimum=0.16.0 ;;
-        cpp) minimum=3.20 ;;
+        cpp|tavi) minimum=3.20 ;;
         ruby) minimum=3.1 ;;
         php) minimum=8.1 ;;
         perl) minimum=5.20 ;;
@@ -190,7 +191,7 @@ main() (
     }
     if [ "$manager" = system ]; then
         case "$language" in
-            typescript|cobol|rust|python|cpp|ruby|nim) installed=$("$driver_path" --version 2>/dev/null) ;;
+            typescript|cobol|rust|python|cpp|tavi|ruby|nim) installed=$("$driver_path" --version 2>/dev/null) ;;
             go|zig) installed=$("$driver_path" version 2>/dev/null) ;;
             php) installed=$("$driver_path" -r 'echo PHP_VERSION;' 2>/dev/null) ;;
             perl) installed=$("$driver_path" -e 'printf "%vd", $^V' 2>/dev/null) ;;
@@ -341,21 +342,21 @@ main() (
                     ;;
             esac
             ;;
-        cpp)
-            case "$(uname -s)" in Linux|Darwin) ;; *) fail 'The C++ terminal demo currently supports Linux/macOS; use another demo on this platform.' ;; esac
+        cpp|tavi)
+            case "$(uname -s)" in Linux|Darwin) ;; *) fail 'This native terminal demo currently supports Linux/macOS; use another demo on this platform.' ;; esac
             # mise manages CMake here. The native C/C++ compiler is supplied by
             # the host (GCC/Clang), not silently replaced or downloaded.
             command -v "${CXX:-c++}" >/dev/null 2>&1 || fail 'A C++17 compiler is required (GCC/Clang). Install your platform build tools, then rerun.'
-            if [ ! -f "$bins/cpp.ready" ] || [ ! -x "$bins/cpp" ]; then
-                note 'Building optimized C++ demo (first run of this revision)…'
-                cpp_build=$cache/build/cpp/$platform/$manager/$revision
+            if [ ! -f "$bins/$language.ready" ] || [ ! -x "$bins/$language" ]; then
+                note "Building optimized $language demo (first run of this revision)…"
+                cpp_build=$cache/build/$language/$platform/$manager/$revision
                 run_tool cmake -S "$source/ports/cpp" -B "$cpp_build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DHQTUI_LTO=ON >&2
-                run_tool cmake --build "$cpp_build" --target hqtui-demo-cpp --parallel 2 >&2
-                cp "$cpp_build/hqtui-demo-cpp" "$bins/cpp.pending"
-                mv "$bins/cpp.pending" "$bins/cpp"
-                printf '%s\n' "$revision" > "$bins/cpp.ready"
+                run_tool cmake --build "$cpp_build" --target hqtui-demo-$language --parallel 2 >&2
+                cp "$cpp_build/hqtui-demo-$language" "$bins/$language.pending"
+                mv "$bins/$language.pending" "$bins/$language"
+                printf '%s\n' "$revision" > "$bins/$language.ready"
             fi
-            launch "$bins/cpp" "$@"
+            launch "$bins/$language" "$@"
             ;;
         rust)
             cd "$source/ports/rust"

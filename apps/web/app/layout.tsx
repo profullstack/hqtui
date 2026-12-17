@@ -8,8 +8,8 @@ const sans = Geist({ variable: "--font-sans", subsets: ["latin"] });
 const mono = Geist_Mono({ variable: "--font-mono", subsets: ["latin"] });
 
 const description =
-  "High Quality Terminal UI for TypeScript, Rust, Go, Python and Zig. Native implementations, dark themes, Braille graphics and zero runtime dependencies.";
-const title = "HQTUI — Terminal UI for TypeScript, Rust, Go, Python and Zig";
+  "High Quality Terminal UI for TypeScript, Rust, Go, Python, Zig and Tavi. Native implementations, dark themes, Braille graphics and zero runtime dependencies.";
+const title = "HQTUI — Terminal UI for TypeScript, Rust, Go, Python, Zig and Tavi";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://hqtui.com"),

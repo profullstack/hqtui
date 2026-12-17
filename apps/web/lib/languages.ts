@@ -30,11 +30,23 @@ export const LAUNCHER = "https://hqtui.com/demo.sh";
 /** Verified from the v0.7.1 tag; `nimble install hqtui` once nim-lang/packages#3554 merges. */
 export const NIMBLE_INSTALL = "nimble install https://github.com/profullstack/hqtui?subdir=ports/nim";
 export function latestDemo(language: string, mise = false): string {
-  if (!["typescript", "rust", "go", "python", "zig", "cpp", "ruby", "php", "perl", "nim", "cobol"].includes(language)) throw new Error("Unsupported demo language");
+  if (!["typescript", "rust", "go", "python", "zig", "cpp", "ruby", "php", "perl", "nim", "tavi", "cobol"].includes(language)) throw new Error("Unsupported demo language");
   return `curl -fsSL ${LAUNCHER} | sh -s -- --${mise ? "mise" : "system"} ${language}`;
 }
 
 export const LANGUAGES: readonly Language[] = [
+  {
+    name: "Tavi",
+    id: "tavi",
+    description: "Tavi formulas drive live CPU, memory and network widgets in HQTUI’s native dashboard. Build with CMake and GCC or Clang. The compiled Tavi source is included.",
+    href: "/docs#tavi",
+    demo: latestDemo("tavi"),
+    interactiveDemo: latestDemo("tavi"),
+    snapshotDemo: `${latestDemo("tavi")} --snapshot`,
+    miseDemo: latestDemo("tavi", true),
+    native: true,
+    binding: true,
+  },
   ...([['Ruby', 'ruby'], ['PHP', 'php'], ['Perl', 'perl'], ['Nim', 'nim']] as const).map(([name, id]) => ({
     name, id, href: `/docs#${id}`,
     description: `${name} bindings with a batched widget API. The shared C/C++ demo engine runs inside your language runtime; not an independent port.`,

@@ -70,7 +70,7 @@ export default async function Docs() {
           <h1 className="text-4xl font-bold tracking-tight">Documentation</h1>
           <P>
             HQTUI builds terminal applications in TypeScript, Rust, Go, Python and Zig,
-            with a new native C++ ten-screen demo over the shared C rendering core.
+            with C++ and Tavi dashboards over the shared native rendering core.
             The C++ library API remains experimental.
             Ruby, PHP, Perl and Nim now have experimental bindings to the same native engine.
           </P>
@@ -82,22 +82,21 @@ export default async function Docs() {
             ))}
           </div>
           <P>
-            Rust, Go, Python, Zig and C++ demos need no JavaScript runtime.
+            Rust, Go, Python, Zig, C++ and Tavi demos need no JavaScript runtime.
             Both the vanilla and mise commands below fetch latest main before running.
             They work from any directory and never switch branches, reset, or pull in your checkout.
-            All dashboard commands launch ten-screen demos. Live metrics in the native demos
+            The dashboard commands launch interactive demos. Live metrics in the native demos
             currently require Linux; use --sim for generated sample data on other platforms.
-            The native demos and bindings use the TypeScript reference&apos;s ten screen layouts,
+            The native demos and bindings use the TypeScript reference layouts,
             including its responsive dashboard, detailed telemetry tabs and widget showcases.
-            Each port is checked against 120 shared TypeScript reference frames across four
-            terminal sizes and three themes. Live-data availability still depends on the host
+            The Tavi demo replaces the CPU panel with its own metrics and has a separate snapshot test. Live-data availability still depends on the host
             and permissions; full cross-platform collection and interaction parity is not claimed.
             Use 1–9 / 0 or Tab to change screens and q to quit.
             Headless screenshots work without a TTY. Zig requires version 0.16.
           </P>
           <P>
-            C++ requires a C++17 compiler (GCC or Clang) and CMake 3.20+.
-            Its mise command supplies pinned CMake; you still need your platform&apos;s
+            C++ and Tavi require a C++17 compiler (GCC or Clang) and CMake 3.20+.
+            Their mise commands supply pinned CMake. You still need your platform&apos;s
             C/C++ build tools. The interactive C++ terminal supports Linux/macOS;
             live collection and exact 120-frame parity are currently tested on Linux.
             The C-only demo and languages beyond those listed here are not ready yet.
@@ -142,6 +141,19 @@ export default async function Docs() {
               <section key={port.id} id={port.id} className="min-w-0 scroll-mt-20">
                 <h3 className="text-xl font-bold">{port.name}</h3>
                 <p className="mt-2 text-sm text-white/60">{port.description}</p>
+                {port.id === "tavi" && (
+                  <>
+                    <p className="mt-3 text-sm text-white/70">
+                      Edit <a className="text-[#5fff87] underline" href="https://github.com/profullstack/hqtui/blob/main/ports/tavi/examples/dashboard.tavi">dashboard.tavi</a> to
+                      choose the formulas and labels. HQTUI samples the system and draws each frame.
+                      Run the demo with CMake 3.20+ and a C/C++ compiler. Install Tavi 0.2.8 or later to edit and rebuild it.
+                    </p>
+                    <pre className="mt-3 overflow-x-auto rounded-lg bg-black/40 p-3 text-sm text-[#5fff87]"><code>{`import { cpuPercent, meter } from "hqtui"
+
+print("CPU", meter(cpuPercent(), 100))`}</code></pre>
+                    <a href="https://tavi.pit.world/lib#hqtui" className="mt-3 inline-block text-sm text-[#5fff87] underline">Tavi module and examples</a>
+                  </>
+                )}
                 {port.install && (
                   <>
                     <p className="mt-3 text-sm text-white/60">Install the library</p>

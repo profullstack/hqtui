@@ -187,8 +187,8 @@ elif tool=="cmake":
         for name in ('libhqtui_bindings.so','libhqtui_bindings.dylib','hqtui_php.so'):
             (build/name).write_text('fixture shared library')
         sys.exit(0)
-    assert args[0]=="--build" and args[2:4]==["--target","hqtui-demo-cpp"]
-    output=pathlib.Path(args[1])/"hqtui-demo-cpp"
+    assert args[0]=="--build" and args[2]=="--target" and args[3] in ("hqtui-demo-cpp","hqtui-demo-tavi")
+    output=pathlib.Path(args[1])/args[3]
 else: raise AssertionError(tool)
 label=(pathlib.Path(args[1])/"source" if tool=="cmake" else pathlib.Path(args[-1]).parents[1]/"source" if tool=="nim" else pathlib.Path("source")).read_text()
 output.parent.mkdir(parents=True,exist_ok=True)
@@ -203,22 +203,22 @@ output.chmod(0o700)
     def test_vanilla_and_mise_build_latest_and_reuse_only_same_revision(self):
         self.stub_compilers()
         for manager in ("--system", "--mise"):
-            for language in ("rust", "go", "zig", "cpp"):
+            for language in ("rust", "go", "zig", "cpp", "tavi"):
                 result = self.run_demo(manager, language, "--snapshot", "argument with spaces")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout)["revision"], "first")
                 self.assertEqual(json.loads(result.stdout)["args"][-1], "argument with spaces")
         log = [json.loads(line) for line in (self.root / "tools.jsonl").read_text().splitlines()]
-        self.assertEqual(sum(row[:2] in (["cargo","build"],["go","build"],["zig","build"],["cmake","--build"]) for row in log), 8)
-        for language in ("rust", "go", "zig", "cpp"):
+        self.assertEqual(sum(row[:2] in (["cargo","build"],["go","build"],["zig","build"],["cmake","--build"]) for row in log), 10)
+        for language in ("rust", "go", "zig", "cpp", "tavi"):
             self.assertEqual(self.run_demo("--mise", language, "--snapshot").returncode, 0)
         self.commit("second")
-        for language in ("rust", "go", "zig", "cpp"):
+        for language in ("rust", "go", "zig", "cpp", "tavi"):
             result = self.run_demo("--mise", language, "--snapshot")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout)["revision"], "second")
         log = [json.loads(line) for line in (self.root / "tools.jsonl").read_text().splitlines()]
-        self.assertEqual(sum(row[:2] in (["cargo","build"],["go","build"],["zig","build"],["cmake","--build"]) for row in log), 12)
+        self.assertEqual(sum(row[:2] in (["cargo","build"],["go","build"],["zig","build"],["cmake","--build"]) for row in log), 15)
 
     def test_typescript_installs_and_builds_once_per_revision(self):
         self.stub_compilers()
@@ -319,6 +319,7 @@ output.chmod(0o700)
         self.assertIn('"lockfileVersion": 2', (ROOT / "bun.lock").read_text())
         # COBOL renders through the TypeScript adapter, so it needs that same
         # Bun rather than a floor of its own.
+        self.assertEqual(declared.get("tavi"), declared.get("cpp"))
         self.assertEqual(declared.get("cobol"), declared.get("typescript"))
 
     def test_bindings_update_both_managers_and_keep_builds_outside_source(self):
